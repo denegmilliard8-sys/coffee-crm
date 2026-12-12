@@ -175,6 +175,35 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
   .no-print{display:none !important}
   html,body,#panel,#panel *{background:#fff !important;color:#000 !important;border-color:#999 !important}
 }
+
+/* Типы элементов плана */
+.el.wardrobe rect{fill:#4a3f5a}
+.el.toilet rect{fill:#3d5560}
+.el.stairs rect{fill:#57575f}
+.el.cashier rect{fill:#5a5030}
+.el.window rect{fill:#2b4f6b}
+/* Редактор схемы */
+#editor{position:fixed;inset:0;z-index:36;background:var(--bg);display:flex;flex-direction:column}
+.edbar{display:flex;gap:6px;align-items:center;padding:8px 12px;overflow-x:auto;border-bottom:1px solid var(--line);flex:none}
+.edbar > *{flex:none}
+.edbar select{padding:7px 10px;border-radius:9px;background:var(--card);border:1px solid var(--line)}
+.edwrap{flex:1;min-height:0;overflow:auto;background:#101013}
+#edSvg{display:block;user-select:none;-webkit-user-select:none}
+.edi,.edi *{touch-action:none}
+.edi{cursor:grab}
+.edi .eds{fill:#3a3a44;stroke:#666;stroke-width:2}
+.edt .eds{fill:var(--free);stroke:rgba(0,0,0,.4)}
+.ede.bar .eds{fill:#6b4a33}.ede.kitchen .eds{fill:#4a4f5a}.ede.door .eds{fill:#2b5d46}
+.ede.wall .eds{fill:#2a2a30}.ede.wardrobe .eds{fill:#4a3f5a}.ede.toilet .eds{fill:#3d5560}
+.ede.window .eds{fill:#2b4f6b}.ede.cashier .eds{fill:#5a5030}
+.edi.on .eds{stroke:#fff;stroke-width:4}
+.edi text{fill:#fff;text-anchor:middle;pointer-events:none}
+.edh{fill:var(--accent);stroke:#fff;stroke-width:3;cursor:nwse-resize}
+.edprops{flex:none;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card);min-height:64px}
+.edprops label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
+.edprops input,.edprops select{padding:8px 10px;border-radius:9px;background:var(--bg);border:1px solid var(--line);width:100px}
+.edprops input[type=text]{width:140px}
+.edr{display:flex;align-items:center;gap:6px}
 </style>
 </head>
 <body>
@@ -216,6 +245,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 
 <div id="menuView" class="hidden"></div>
 <div id="panel" class="hidden"></div>
+<div id="editor" class="hidden"></div>
 <div id="overlay" class="hidden"></div>
 <div id="sheet" class="hidden"></div>
 <div id="toast" class="hidden"></div>
@@ -919,16 +949,18 @@ function renderShiftBar() {
   if (!can) { box.innerHTML = ''; return; }
   box.innerHTML = data.shift
     ? `<span class="sbl">Смена с ${hhmm(data.shift.opened_at)}</span>
+       <button class="mini off" data-sh="layout">Схема</button>
        <button class="mini off" data-sh="staff">Состав</button>
        <button class="mini off" data-sh="reports">Отчёты</button>
        <button class="mini on" data-sh="close">Закрыть смену</button>`
     : `<span class="sbl">Смена не открыта</span>
+       <button class="mini off" data-sh="layout">Схема</button>
        <button class="mini off" data-sh="reports">Отчёты</button>
        <button class="mini go" data-sh="open">Открыть смену</button>`;
 }
 $('#shiftbar').addEventListener('click', e => {
   const b = e.target.closest('[data-sh]'); if (!b) return;
-  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog})[b.dataset.sh]();
+  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog, layout: openEditor})[b.dataset.sh]();
 });
 
 function shiftOpenDialog() {
@@ -1106,6 +1138,301 @@ $('#panel').addEventListener('click', e => {
   else if (a === 'rep') showReport(reportsCache[Number(b.dataset.i)].data);
   else if (a === 'xlsx') exportXlsx(b);
   else if (a === 'print') window.print();
+});
+
+// ---------- Редактор схемы зала ----------
+const ED_W = 1000, ED_H = 700, GRID = 10;
+const EL_TYPES = {door: ['Вход', 120, 24], wardrobe: ['Гардероб', 140, 70], bar: ['Бар', 260, 60],
+  kitchen: ['Кухня', 220, 120], toilet: ['Туалет', 90, 90], stairs: ['Лестница', 90, 130],
+  cashier: ['Касса', 100, 50], window: ['Окно', 150, 14], wall: ['Стена', 240, 12], other: ['Другое', 120, 70]};
+const TBL_COLS = 'id,number,seats,status,waiter_id,zone_id,x,y,width,height,shape,rotation';
+const EL_COLS = 'id,zone_id,type,label,x,y,width,height,rotation';
+let ed = null;
+const snap = v => Math.round(v / GRID) * GRID;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const defLabel = t => (t === 'wall' || t === 'window') ? '' : EL_TYPES[t][0];
+const edFind = (k, id) => (k === 't' ? ed.tables : ed.elements).find(o => o.id === id);
+const edIn = o => (o.zone_id || ed.zones[0].id) === ed.zoneId;
+
+async function openEditor() {
+  if (!cafeId) return;
+  let zones = [...data.zones];
+  if (!zones.length) {
+    const {data: z, error} = await sb.from('zones').insert({cafe_id: cafeId, name: 'Основной зал', sort_order: 0})
+      .select('id,name,sort_order').single();
+    if (error) return toast(error.message);
+    zones = [z];
+  }
+  ed = {zones, tables: data.tables.map(t => ({...t})), elements: data.elements.map(x => ({...x})),
+        zoneId: zones.some(z => z.id === zoneId) ? zoneId : zones[0].id, sel: null, zoom: 1, drag: null};
+  $('#editor').innerHTML = `
+    <div class="mv-head"><h2>Схема зала</h2><button class="btn" data-e="close" style="width:auto;padding:8px 18px">Готово</button></div>
+    <div class="edbar" id="edZones"></div>
+    <div class="edbar">
+      <button class="mini go" data-e="addT">+ Стол</button>
+      <button class="mini off" data-e="bulk">Сетка столов</button>
+      <select id="edAdd"><option value="">+ Элемент…</option>
+        ${Object.entries(EL_TYPES).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select>
+      <button class="mini off" data-e="zoomOut">−</button><button class="mini off" data-e="zoomIn">+</button>
+    </div>
+    <div class="edwrap"><svg id="edSvg" viewBox="0 0 ${ED_W} ${ED_H}" style="width:100%"></svg></div>
+    <div class="edprops" id="edProps"></div>`;
+  $('#editor').classList.remove('hidden');
+  edZones(); edRender(); edProps();
+}
+async function edClose() {
+  zoneId = ed.zoneId; ed = null;
+  $('#editor').classList.add('hidden'); $('#editor').innerHTML = '';
+  await loadHall();
+}
+function edZones() {
+  $('#edZones').innerHTML = ed.zones.map(z =>
+    `<button class="tab ${z.id === ed.zoneId ? 'on' : ''}" data-e="zone" data-z="${z.id}">${esc(z.name)}</button>`).join('') +
+    `<button class="mini off" data-e="addZone">+ Зона</button><button class="mini off" data-e="renZone">Переименовать</button>
+     <button class="mini off" data-e="delZone">Удалить зону</button>`;
+}
+
+function edRender() {
+  const svg = $('#edSvg'); if (!svg || !ed) return;
+  const px = svg.getBoundingClientRect().width || ED_W;
+  const hr = 16 * ED_W / px;
+  const sel = ed.sel;
+  const draw = (k, o) => {
+    const x = +o.x, y = +o.y, w = +o.width, h = +o.height, rot = +o.rotation || 0, cx = x + w / 2, cy = y + h / 2;
+    const on = sel && sel.k === k && sel.id === o.id;
+    const shape = (k === 't' && o.shape === 'round')
+      ? `<circle class="eds" cx="${cx}" cy="${cy}" r="${Math.min(w, h) / 2}"/>`
+      : `<rect class="eds" x="${x}" y="${y}" width="${w}" height="${h}" rx="${k === 't' ? 10 : 5}"/>`;
+    const handle = on ? `<circle class="edh" data-h="1" cx="${x + w}" cy="${y + h}" r="${hr}"/>` : '';
+    const label = k === 't'
+      ? `<text x="${cx}" y="${cy}" dy=".35em" font-size="${clamp(Math.min(w, h) * .45, 14, 30)}" font-weight="700">${esc(o.number)}</text>`
+      : `<text x="${cx}" y="${cy}" dy=".35em" font-size="15">${esc(o.label ?? '')}</text>`;
+    return `<g class="edi ${k === 't' ? 'edt' : 'ede ' + esc(o.type)} ${on ? 'on' : ''}" data-k="${k}" data-id="${o.id}">
+      <g transform="rotate(${rot} ${cx} ${cy})">${shape}${handle}</g>${label}</g>`;
+  };
+  const items = [...ed.elements.filter(edIn).map(o => ['e', o]), ...ed.tables.filter(edIn).map(o => ['t', o])]
+    .sort((a, b) => (sel && sel.k === a[0] && sel.id === a[1].id) - (sel && sel.k === b[0] && sel.id === b[1].id));
+  svg.style.width = (ed.zoom * 100) + '%';
+  svg.innerHTML = `<defs><pattern id="edg" width="50" height="50" patternUnits="userSpaceOnUse">
+      <path d="M50 0H0V50" fill="none" stroke="#25252b" stroke-width="1"/></pattern></defs>
+    <rect width="${ED_W}" height="${ED_H}" fill="#17171b"/><rect width="${ED_W}" height="${ED_H}" fill="url(#edg)"/>
+    ${items.map(([k, o]) => draw(k, o)).join('')}`;
+}
+
+function edProps() {
+  const box = $('#edProps'); if (!box || !ed) return;
+  const s = ed.sel, o = s && edFind(s.k, s.id);
+  if (!o) {
+    box.innerHTML = '<span class="muted" style="font-size:13px">Нажмите на стол или элемент, чтобы изменить. Перетаскивайте, чтобы переместить, а круглая ручка в углу меняет размер. Для точности увеличьте план кнопкой +.</span>';
+    return;
+  }
+  const rot = `<div class="edr"><button class="mini off" data-e="rotL">⟲</button><span>${Math.round(+o.rotation || 0)}°</span><button class="mini off" data-e="rotR">⟳</button></div>`;
+  box.innerHTML = (s.k === 't' ? `
+      <label>№<input data-f="number" type="number" min="1" value="${esc(o.number)}"></label>
+      <label>Мест<input data-f="seats" type="number" min="1" max="30" value="${esc(o.seats)}"></label>
+      <label>Форма<select data-f="shape">
+        ${[['square', 'Квадрат'], ['round', 'Круглый'], ['rect', 'Прямоуг.']].map(([v, n]) =>
+          `<option value="${v}" ${o.shape === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`
+    : `<label>Название<input data-f="label" type="text" maxlength="30" value="${esc(o.label ?? '')}"></label>
+      <label>Тип<select data-f="type">${Object.entries(EL_TYPES).map(([k, v]) =>
+        `<option value="${k}" ${o.type === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>`)
+    + rot + '<button class="mini off" data-e="dup">Копия</button><button class="mini on" data-e="del">Удалить</button>';
+}
+
+async function edSave(k, o, fields) {
+  const {error} = await sb.from(k === 't' ? 'tables' : 'floor_elements').update(fields).eq('id', o.id);
+  if (error) { toast(error.code === '23505' ? 'Стол с таким номером уже есть' : error.message); return false; }
+  return true;
+}
+
+// ----- перетаскивание и размер -----
+function edPt(e) {
+  const svg = $('#edSvg'), p = svg.createSVGPoint();
+  p.x = e.clientX; p.y = e.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
+}
+$('#editor').addEventListener('pointerdown', e => {
+  const svg = e.target.closest('#edSvg'); if (!svg || !ed) return;
+  const it = e.target.closest('.edi');
+  if (!it) { if (ed.sel) { ed.sel = null; edRender(); edProps(); } return; }
+  const k = it.dataset.k, id = it.dataset.id, o = edFind(k, id); if (!o) return;
+  const wasSel = ed.sel && ed.sel.k === k && ed.sel.id === id;
+  ed.sel = {k, id};
+  const p = edPt(e);
+  ed.drag = {k, id, mode: e.target.closest('[data-h]') ? 'resize' : 'move', sx: p.x, sy: p.y,
+             ox: +o.x, oy: +o.y, ow: +o.width, oh: +o.height, moved: false};
+  try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+  edRender(); if (!wasSel) edProps();
+  e.preventDefault();
+});
+$('#editor').addEventListener('pointermove', e => {
+  const d = ed && ed.drag; if (!d) return;
+  const o = edFind(d.k, d.id); if (!o) return;
+  const p = edPt(e), dx = p.x - d.sx, dy = p.y - d.sy;
+  if (!d.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+  d.moved = true;
+  if (d.mode === 'move') {
+    o.x = clamp(snap(d.ox + dx), 0, ED_W - o.width);
+    o.y = clamp(snap(d.oy + dy), 0, ED_H - o.height);
+  } else {
+    const a = (+o.rotation || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+    const lx = dx * c + dy * sn, ly = -dx * sn + dy * c;     // сдвиг в осях самого элемента
+    const mn = d.k === 't' ? 40 : 8;
+    let w = clamp(snap(d.ow + lx), mn, 600), h = clamp(snap(d.oh + ly), mn, 600);
+    if (d.k === 't' && o.shape !== 'rect') w = h = Math.max(w, h);
+    o.width = w; o.height = h;
+    o.x = clamp(o.x, 0, ED_W - w); o.y = clamp(o.y, 0, ED_H - h);
+  }
+  edRender();
+});
+const edEnd = async () => {
+  const d = ed && ed.drag; if (!d) return;
+  ed.drag = null;
+  const o = edFind(d.k, d.id); if (!o || !d.moved) return;
+  if (d.mode === 'move') await edSave(d.k, o, {x: o.x, y: o.y, zone_id: o.zone_id || ed.zoneId});
+  else await edSave(d.k, o, {x: o.x, y: o.y, width: o.width, height: o.height});
+};
+$('#editor').addEventListener('pointerup', edEnd);
+$('#editor').addEventListener('pointercancel', edEnd);
+window.addEventListener('resize', () => { if (ed) edRender(); });
+
+// ----- добавление -----
+function freeSpot(w, h) {
+  const boxes = [...ed.tables, ...ed.elements].filter(edIn).map(o => [+o.x, +o.y, +o.width, +o.height]);
+  for (let y = 20; y <= ED_H - h; y += 20) for (let x = 20; x <= ED_W - w; x += 20)
+    if (!boxes.some(([bx, by, bw, bh]) => x < bx + bw + 10 && x + w + 10 > bx && y < by + bh + 10 && y + h + 10 > by)) return {x, y};
+  return {x: 20, y: 20};
+}
+const nextNumber = () => { const used = new Set(ed.tables.map(t => +t.number)); let n = 1; while (used.has(n)) n++; return n; };
+
+async function edAddTable() {
+  const pos = freeSpot(70, 70);
+  const {data: t, error} = await sb.from('tables').insert({cafe_id: cafeId, zone_id: ed.zoneId, number: nextNumber(),
+    seats: 4, x: pos.x, y: pos.y, width: 70, height: 70, shape: 'square', rotation: 0}).select(TBL_COLS).single();
+  if (error) return toast(error.code === '23505' ? 'Стол с таким номером уже есть' : error.message);
+  ed.tables.push(t); ed.sel = {k: 't', id: t.id}; edRender(); edProps();
+}
+async function edBulk() {
+  const cnt = Math.round(Number(prompt('Сколько столов добавить?', '10')));
+  if (!(cnt >= 1 && cnt <= 100)) return;
+  const first = Math.round(Number(prompt('Номер первого стола:', String(nextNumber()))));
+  if (!(first >= 1)) return;
+  const used = new Set(ed.tables.map(t => +t.number));
+  const clash = Array.from({length: cnt}, (_, i) => first + i).filter(n => used.has(n));
+  if (clash.length) return toast('Эти номера уже заняты: ' + clash.slice(0, 8).join(', '));
+  const bottom = Math.max(0, ...[...ed.tables, ...ed.elements].filter(edIn).map(o => +o.y + +o.height));
+  const cols = 10, step = 90;
+  let y0 = bottom ? bottom + 30 : 30;
+  if (y0 + Math.ceil(cnt / cols) * step > ED_H) y0 = 30;
+  const rows = Array.from({length: cnt}, (_, i) => ({
+    cafe_id: cafeId, zone_id: ed.zoneId, number: first + i, seats: 4, shape: 'square', rotation: 0, width: 70, height: 70,
+    x: 30 + (i % cols) * step, y: clamp(y0 + Math.floor(i / cols) * step, 0, ED_H - 70)}));
+  const {data: ts, error} = await sb.from('tables').insert(rows).select(TBL_COLS);
+  if (error) return toast(error.message);
+  ed.tables.push(...ts); ed.sel = null; edRender(); edProps();
+  toast('Добавлено столов: ' + ts.length + '. Расставьте их на плане');
+}
+async function edAddEl(type) {
+  if (!EL_TYPES[type]) return;
+  const [, w, h] = EL_TYPES[type], pos = freeSpot(w, h);
+  const {data: o, error} = await sb.from('floor_elements').insert({cafe_id: cafeId, zone_id: ed.zoneId, type,
+    label: defLabel(type), x: pos.x, y: pos.y, width: w, height: h, rotation: 0}).select(EL_COLS).single();
+  if (error) return toast(error.message);
+  ed.elements.push(o); ed.sel = {k: 'e', id: o.id}; edRender(); edProps();
+}
+async function edDup() {
+  const s = ed.sel, o = s && edFind(s.k, s.id); if (!o) return;
+  const x = clamp(+o.x + 20, 0, ED_W - o.width), y = clamp(+o.y + 20, 0, ED_H - o.height);
+  if (s.k === 't') {
+    const {data: t, error} = await sb.from('tables').insert({cafe_id: cafeId, zone_id: ed.zoneId, number: nextNumber(),
+      seats: o.seats, x, y, width: o.width, height: o.height, shape: o.shape, rotation: o.rotation}).select(TBL_COLS).single();
+    if (error) return toast(error.message);
+    ed.tables.push(t); ed.sel = {k: 't', id: t.id};
+  } else {
+    const {data: n, error} = await sb.from('floor_elements').insert({cafe_id: cafeId, zone_id: ed.zoneId, type: o.type,
+      label: o.label, x, y, width: o.width, height: o.height, rotation: o.rotation}).select(EL_COLS).single();
+    if (error) return toast(error.message);
+    ed.elements.push(n); ed.sel = {k: 'e', id: n.id};
+  }
+  edRender(); edProps();
+}
+async function edDel() {
+  const s = ed.sel, o = s && edFind(s.k, s.id); if (!o) return;
+  if (!confirm(s.k === 't' ? `Удалить стол ${o.number}?` : `Удалить «${o.label || EL_TYPES[o.type][0]}»?`)) return;
+  const {error} = await sb.from(s.k === 't' ? 'tables' : 'floor_elements').delete().eq('id', o.id);
+  if (error) return toast(error.code === '23503'
+    ? 'На этом столе уже были заказы, удалить его нельзя. Можно изменить номер или переместить стол.' : error.message);
+  if (s.k === 't') ed.tables = ed.tables.filter(x => x.id !== o.id); else ed.elements = ed.elements.filter(x => x.id !== o.id);
+  ed.sel = null; edRender(); edProps();
+}
+async function edRotate(d) {
+  const s = ed.sel, o = s && edFind(s.k, s.id); if (!o) return;
+  const old = +o.rotation || 0;
+  o.rotation = ((old + d) % 360 + 360) % 360; edRender(); edProps();
+  if (!await edSave(s.k, o, {rotation: o.rotation})) { o.rotation = old; edRender(); edProps(); }
+}
+function edZoom(dir) { ed.zoom = clamp(ed.zoom + dir, 1, 3); edRender(); }
+
+// ----- зоны -----
+async function edAddZone() {
+  const name = (prompt('Название зоны (например, Терраса):') || '').trim(); if (!name) return;
+  const {data: z, error} = await sb.from('zones').insert({cafe_id: cafeId, name, sort_order: ed.zones.length})
+    .select('id,name,sort_order').single();
+  if (error) return toast(error.code === '23505' ? 'Зона с таким названием уже есть' : error.message);
+  ed.zones.push(z); ed.zoneId = z.id; ed.sel = null; edZones(); edRender(); edProps();
+}
+async function edRenZone() {
+  const z = ed.zones.find(x => x.id === ed.zoneId);
+  const name = (prompt('Новое название зоны:', z.name) || '').trim(); if (!name || name === z.name) return;
+  const {error} = await sb.from('zones').update({name}).eq('id', z.id);
+  if (error) return toast(error.code === '23505' ? 'Зона с таким названием уже есть' : error.message);
+  z.name = name; edZones();
+}
+async function edDelZone() {
+  if (ed.zones.length < 2) return toast('Нельзя удалить единственную зону');
+  if (ed.tables.some(edIn)) return toast('В зоне есть столы. Сначала удалите их');
+  const z = ed.zones.find(x => x.id === ed.zoneId);
+  if (!confirm(`Удалить зону «${z.name}» вместе с её элементами плана?`)) return;
+  const {error} = await sb.from('zones').delete().eq('id', z.id);
+  if (error) return toast(error.message);
+  ed.zones = ed.zones.filter(x => x.id !== z.id); ed.elements = ed.elements.filter(x => x.zone_id !== z.id);
+  ed.zoneId = ed.zones[0].id; ed.sel = null; edZones(); edRender(); edProps();
+}
+
+// ----- кнопки и поля -----
+$('#editor').addEventListener('click', e => {
+  const b = e.target.closest('[data-e]'); if (!b || !ed) return;
+  const a = b.dataset.e;
+  if (a === 'zone') { ed.zoneId = b.dataset.z; ed.sel = null; edZones(); edRender(); edProps(); return; }
+  ({close: edClose, addZone: edAddZone, renZone: edRenZone, delZone: edDelZone, addT: edAddTable, bulk: edBulk,
+    zoomIn: () => edZoom(1), zoomOut: () => edZoom(-1), rotL: () => edRotate(-15), rotR: () => edRotate(15),
+    dup: edDup, del: edDel})[a]?.();
+});
+$('#editor').addEventListener('change', async e => {
+  if (!ed) return;
+  if (e.target.id === 'edAdd') { const t = e.target.value; e.target.value = ''; return edAddEl(t); }
+  const f = e.target.closest('[data-f]'); if (!f || !ed.sel) return;
+  const o = edFind(ed.sel.k, ed.sel.id); if (!o) return;
+  const field = f.dataset.f, fields = {};
+  let val = f.value;
+  if (field === 'number') {
+    val = Math.round(Number(val));
+    if (!(val >= 1)) { f.value = o.number; return toast('Номер должен быть 1 или больше'); }
+    if (ed.tables.some(t => t.id !== o.id && +t.number === val)) { f.value = o.number; return toast('Стол с номером ' + val + ' уже есть'); }
+  } else if (field === 'seats') {
+    val = clamp(Math.round(Number(val)) || 1, 1, 30);
+  } else if (field === 'shape') {
+    if (val !== 'rect') { const m = Math.max(+o.width, +o.height); fields.width = m; fields.height = m; }
+  } else if (field === 'type') {
+    if (!o.label || o.label === defLabel(o.type)) fields.label = defLabel(val);
+  } else if (field === 'label') {
+    val = val.trim();
+  }
+  fields[field] = val;
+  const old = {}; for (const key of Object.keys(fields)) old[key] = o[key];
+  Object.assign(o, fields); edRender();
+  if (!await edSave(ed.sel.k, o, fields)) { Object.assign(o, old); edRender(); }
+  edProps();
 });
 
 // ---------- Сеть (для владельца) ----------
