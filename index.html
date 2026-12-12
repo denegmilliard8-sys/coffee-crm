@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16161a">
+<title>Coffee CRM</title>
+<style>
+:root{--bg:#16161a;--card:#232329;--line:#34343c;--text:#f2f2f5;--muted:#9a9aa6;
+  --free:#2e9e5b;--reserved:#8a5cd6;--occupied:#d9583b;--pay:#d9a62e;--accent:#4c8dff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding-bottom:env(safe-area-inset-bottom)}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+
+/* Вход */
+#login{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+.login-box{width:100%;max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+.login-box h1{margin:0 0 4px;font-size:22px}
+.login-box p{margin:0 0 18px;color:var(--muted)}
+.login-box input{width:100%;padding:12px 14px;margin-bottom:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.btn{width:100%;padding:12px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:600}
+.btn:disabled{opacity:.6}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+.err{color:#ff8a7a;margin:10px 0 0;min-height:1.2em;font-size:14px}
+
+/* Шапка */
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
+  padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h-main{flex:1;min-width:0}
+.h-title{font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h-title select{background:transparent;border:0;font-weight:700;font-size:17px;max-width:100%}
+.h-title select option{color:#000}
+.h-sub{font-size:13px;color:var(--muted)}
+.badge{font-size:12px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.badge.ok{color:#6fe3a0;border-color:#2e9e5b}
+.badge.no{color:#ff9d8c;border-color:#d9583b}
+.logout{background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--muted)}
+
+/* Зоны и легенда */
+.tabs{display:flex;gap:8px;overflow-x:auto;padding:10px 14px 0}
+.tab{flex:none;padding:7px 14px;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--muted)}
+.tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.legend{display:flex;gap:14px;flex-wrap:wrap;padding:10px 14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+
+/* Схема */
+#plan{padding:0 10px 24px}
+#plan svg{width:100%;height:auto;max-height:calc(100vh - 210px);display:block;background:#1c1c21;border:1px solid var(--line);border-radius:14px}
+.tbl{cursor:pointer}
+.tbl .shape{stroke:rgba(0,0,0,.35);stroke-width:2}
+.tbl text{fill:#fff;pointer-events:none;text-anchor:middle}
+.s-free .shape{fill:var(--free)}
+.s-reserved .shape{fill:var(--reserved)}
+.s-occupied .shape{fill:var(--occupied)}
+.s-awaiting_payment .shape{fill:var(--pay)}
+.s-awaiting_payment text{fill:#1b1500}
+.mine .shape{stroke:#fff;stroke-width:6}
+.nowaiter .shape{stroke:#fff;stroke-width:4;stroke-dasharray:10 7}
+.el rect{fill:#3a3a44;stroke:#55555f;stroke-width:2}
+.el.bar rect{fill:#6b4a33}
+.el.kitchen rect{fill:#4a4f5a}
+.el.door rect{fill:#2b5d46}
+.el.wall rect{fill:#2a2a30}
+.el text{fill:#d9d9e0;text-anchor:middle;pointer-events:none}
+
+/* Карточка стола */
+#overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--card);border-top:1px solid var(--line);
+  border-radius:18px 18px 0 0;max-height:82vh;overflow-y:auto;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
+.sh-top{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.sh-top h2{margin:0;font-size:20px;flex:1}
+.x{background:transparent;border:0;font-size:26px;line-height:1;color:var(--muted);padding:0 4px}
+.chip{display:inline-block;font-size:12px;padding:3px 9px;border-radius:99px;color:#fff}
+.c-free{background:var(--free)}.c-reserved{background:var(--reserved)}
+.c-occupied{background:var(--occupied)}.c-awaiting_payment{background:var(--pay);color:#1b1500}
+.row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.sec{margin-top:14px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.item small{color:var(--muted)}
+.tot .row{border:0;padding:3px 0}
+.tot .big{font-size:18px;font-weight:700}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000;color:#fff;padding:10px 16px;
+  border-radius:10px;z-index:40;max-width:90%;text-align:center;font-size:14px}
+</style>
+</head>
+<body>
+
+<section id="login" class="hidden">
+  <form class="login-box" id="loginForm">
+    <h1>Coffee CRM</h1>
+    <p>Вход для сотрудников</p>
+    <input id="email" type="email" placeholder="Почта" autocomplete="username" required>
+    <input id="password" type="password" placeholder="Пароль" autocomplete="current-password" required>
+    <button class="btn" id="loginBtn" type="submit">Войти</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+</section>
+
+<section id="app" class="hidden">
+  <header>
+    <div class="h-main">
+      <div class="h-title" id="hTitle"></div>
+      <div class="h-sub" id="hSub"></div>
+    </div>
+    <span class="badge" id="shiftBadge"></span>
+    <button class="logout" id="logout">Выйти</button>
+  </header>
+  <div class="tabs" id="tabs"></div>
+  <div class="legend">
+    <span><i style="background:var(--free)"></i>Свободен</span>
+    <span><i style="background:var(--reserved)"></i>Бронь</span>
+    <span><i style="background:var(--occupied)"></i>Занят</span>
+    <span><i style="background:var(--pay)"></i>Ждёт оплаты</span>
+  </div>
+  <div id="plan"></div>
+</section>
+
+<div id="overlay" class="hidden"></div>
+<div id="sheet" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+// ===== НАСТРОЙКИ: вставь свои значения из Supabase → Project Settings → API =====
+const SUPABASE_URL = 'https://gjqmkeqswudfcorkjlzr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_PYOVZZoAizTUXMcQSsW98A_-dhKjAYF';   // только anon / publishable, НЕ service_role!
+// ================================================================================
+
+const configured = !SUPABASE_URL.includes('ВСТАВЬ') && !SUPABASE_KEY.includes('ВСТАВЬ');
+const sb = configured ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => new Intl.NumberFormat('ru-RU').format(Math.round(Number(n) || 0)) + ' ₸';
+const hhmm = iso => new Date(iso).toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'});
+const short = (s, n = 10) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+const ROLES = {owner:'Владелец', manager:'Управляющий', admin:'Админ смены',
+  waiter:'Официант', bartender:'Бармен', cook:'Повар'};
+const STATUS = {free:'Свободен', reserved:'Бронь', occupied:'Занят', awaiting_payment:'Ждёт оплаты'};
+const ITEM_ST = {new:'новое', preparing:'готовится', ready:'готово', served:'подано'};
+
+let me = null, cafes = [], cafeId = null, zoneId = null, channel = null;
+let data = {zones: [], tables: [], elements: [], res: [], names: {}, shift: null};
+let openTableId = null, timer = null, toastT = null, debounce = null;
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+
+function showLogin(msg = '') {
+  $('#app').classList.add('hidden'); closeSheet();
+  $('#login').classList.remove('hidden');
+  $('#loginErr').textContent = msg;
+  $('#loginBtn').disabled = false;
+}
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); }
+
+// ---------- Вход ----------
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!sb) return showLogin('Впиши Project URL и ключ в начале файла index.html');
+  $('#loginBtn').disabled = true; $('#loginErr').textContent = '';
+  const {error} = await sb.auth.signInWithPassword({
+    email: $('#email').value.trim(), password: $('#password').value});
+  if (error) return showLogin('Неверная почта или пароль');
+  await start();
+});
+
+$('#logout').addEventListener('click', async () => {
+  if (channel) { sb.removeChannel(channel); channel = null; }
+  clearInterval(timer); me = null;
+  await sb.auth.signOut();
+  showLogin();
+});
+
+async function start() {
+  const {data: {user}} = await sb.auth.getUser();
+  if (!user) return showLogin();
+  const {data: p} = await sb.from('profiles')
+    .select('id,full_name,role,cafe_id,is_active').eq('id', user.id).maybeSingle();
+  if (!p || !p.is_active) {
+    await sb.auth.signOut();
+    return showLogin('Аккаунт не настроен или отключён. Обратитесь к управляющему');
+  }
+  me = p;
+  if (me.role === 'owner') {
+    const {data: cs} = await sb.from('cafes').select('id,name').order('name');
+    cafes = cs || [];
+    cafeId = cafes[0]?.id ?? null;
+  } else {
+    const {data: cs} = await sb.from('cafes').select('id,name').eq('id', me.cafe_id);
+    cafes = cs || [];
+    cafeId = me.cafe_id;
+  }
+  showApp(); renderHeader();
+  if (!cafeId) { $('#plan').innerHTML = '<p class="muted" style="padding:14px">Кофеен пока нет</p>'; return; }
+  await loadHall(); subscribe();
+  clearInterval(timer); timer = setInterval(loadHall, 30000);
+}
+
+function renderHeader() {
+  const title = (me.role === 'owner' && cafes.length > 1)
+    ? `<select id="cafeSel">${cafes.map(c =>
+        `<option value="${c.id}" ${c.id === cafeId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
+    : esc(cafes[0]?.name ?? 'Кофейня');
+  $('#hTitle').innerHTML = title;
+  $('#hSub').textContent = `${me.full_name} · ${ROLES[me.role] ?? me.role}`;
+  const sel = $('#cafeSel');
+  if (sel) sel.addEventListener('change', async () => {
+    cafeId = sel.value; zoneId = null; closeSheet();
+    await loadHall(); subscribe();
+  });
+}
+
+// ---------- Данные зала ----------
+async function loadHall() {
+  if (!sb || !cafeId) return;
+  const nowIso = new Date().toISOString();
+  const [z, t, e, r, sh, pr] = await Promise.all([
+    sb.from('zones').select('id,name,sort_order').eq('cafe_id', cafeId).order('sort_order').order('name'),
+    sb.from('tables').select('id,number,seats,status,waiter_id,zone_id,x,y,width,height,shape,rotation')
+      .eq('cafe_id', cafeId).order('number'),
+    sb.from('floor_elements').select('id,zone_id,type,label,x,y,width,height,rotation').eq('cafe_id', cafeId),
+    sb.from('reservations').select('id,table_id,guest_name,guests_count,starts_at,ends_at,note')
+      .eq('cafe_id', cafeId).eq('status', 'active').gt('ends_at', nowIso).order('starts_at'),
+    sb.from('shifts').select('id').eq('cafe_id', cafeId).eq('status', 'open').maybeSingle(),
+    sb.from('profiles').select('id,full_name').eq('cafe_id', cafeId)
+  ]);
+  const failed = [z, t, e, r].find(x => x.error);
+  if (failed) { toast('Не удалось загрузить зал: ' + failed.error.message); return; }
+  data = {
+    zones: z.data || [], tables: t.data || [], elements: e.data || [], res: r.data || [],
+    names: Object.fromEntries((pr.data || []).map(p => [p.id, p.full_name])),
+    shift: sh.data || null
+  };
+  if (!zoneId || !data.zones.some(x => x.id === zoneId)) zoneId = data.zones[0]?.id ?? null;
+  renderShift(); renderTabs(); renderPlan();
+  if (openTableId) openTable(openTableId);
+}
+
+function renderShift() {
+  const b = $('#shiftBadge');
+  b.textContent = data.shift ? 'Смена открыта' : 'Смена не открыта';
+  b.className = 'badge ' + (data.shift ? 'ok' : 'no');
+}
+
+function renderTabs() {
+  const box = $('#tabs');
+  if (data.zones.length < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = data.zones.map(z =>
+    `<button class="tab ${z.id === zoneId ? 'on' : ''}" data-z="${z.id}">${esc(z.name)}</button>`).join('');
+}
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('.tab'); if (!b) return;
+  zoneId = b.dataset.z; renderTabs(); renderPlan();
+});
+
+const nextRes = tableId => data.res.find(r => r.table_id === tableId);
+
+function tableState(t) {
+  if (t.status !== 'free') return t.status;
+  const r = nextRes(t.id);
+  if (r && new Date(r.starts_at) <= new Date(Date.now() + 60 * 60000)) return 'reserved';
+  return 'free';
+}
+
+// ---------- Схема ----------
+function renderPlan() {
+  const inZone = o => !zoneId || !o.zone_id || o.zone_id === zoneId;
+  const tbs = data.tables.filter(inZone), els = data.elements.filter(inZone);
+  const box = $('#plan');
+  if (!tbs.length && !els.length) {
+    box.innerHTML = '<p class="muted" style="padding:14px">На схеме пока нет столов</p>'; return;
+  }
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const o of [...tbs, ...els]) {
+    const x = +o.x || 0, y = +o.y || 0, w = +o.width || 100, h = +o.height || 100;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
+  }
+  const pad = 30;
+  const vb = `${x0 - pad} ${y0 - pad} ${x1 - x0 + pad * 2} ${y1 - y0 + pad * 2}`;
+
+  const elSvg = els.map(o => {
+    const x = +o.x || 0, y = +o.y || 0, w = +o.width || 100, h = +o.height || 50, rot = +o.rotation || 0;
+    const cx = x + w / 2, cy = y + h / 2;
+    return `<g class="el ${esc(o.type)}" transform="rotate(${rot} ${cx} ${cy})">
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>
+      <text x="${cx}" y="${cy}" dy=".35em" font-size="20">${esc(o.label ?? '')}</text></g>`;
+  }).join('');
+
+  const tbSvg = tbs.map(t => {
+    const st = tableState(t), x = +t.x || 0, y = +t.y || 0, w = +t.width || 100, h = +t.height || 100;
+    const rot = +t.rotation || 0, cx = x + w / 2, cy = y + h / 2;
+    const r = nextRes(t.id);
+    let sub = '';
+    if (st === 'occupied' || st === 'awaiting_payment') sub = t.waiter_id ? short(data.names[t.waiter_id]?.split(' ')[0], 9) : 'без офиц.';
+    else if (r) sub = hhmm(r.starts_at) + ' ' + short(r.guest_name, 6);
+    const mine = t.waiter_id && me && t.waiter_id === me.id ? ' mine' : '';
+    const noW = (st === 'occupied' || st === 'awaiting_payment') && !t.waiter_id ? ' nowaiter' : '';
+    const shape = t.shape === 'round'
+      ? `<circle class="shape" cx="${cx}" cy="${cy}" r="${Math.min(w, h) / 2}"/>`
+      : `<rect class="shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="14"/>`;
+    return `<g class="tbl s-${st}${mine}${noW}" data-id="${t.id}">
+      <g transform="rotate(${rot} ${cx} ${cy})">${shape}</g>
+      <text x="${cx}" y="${cy - (sub ? 8 : 0)}" dy=".35em" font-size="34" font-weight="700">${t.number}</text>
+      ${sub ? `<text x="${cx}" y="${cy + 24}" font-size="17">${esc(sub)}</text>` : ''}</g>`;
+  }).join('');
+
+  box.innerHTML = `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg">${elSvg}${tbSvg}</svg>`;
+}
+$('#plan').addEventListener('click', e => {
+  const g = e.target.closest('.tbl'); if (g) openTable(g.dataset.id);
+});
+
+// ---------- Карточка стола ----------
+function closeSheet() {
+  openTableId = null;
+  $('#sheet').classList.add('hidden'); $('#overlay').classList.add('hidden');
+}
+$('#overlay').addEventListener('click', closeSheet);
+
+async function openTable(id) {
+  const t = data.tables.find(x => x.id === id); if (!t) return closeSheet();
+  openTableId = id;
+  const st = tableState(t);
+  const [o] = await Promise.all([
+    sb.from('orders').select('id,status,waiter_id,guests_count,service_percent')
+      .eq('table_id', id).in('status', ['open', 'awaiting_payment']).maybeSingle()
+  ]);
+  const order = o.data;
+  let items = [], bill = null;
+  if (order) {
+    const [i, b] = await Promise.all([
+      sb.from('order_items').select('name,quantity,price,status,added_by_type')
+        .eq('order_id', order.id).neq('status', 'cancelled').order('created_at'),
+      sb.from('order_bills').select('subtotal,service_amount,total,paid,remaining')
+        .eq('order_id', order.id).maybeSingle()
+    ]);
+    items = i.data || []; bill = b.data;
+  }
+  if (openTableId !== id) return;   // пока грузили, закрыли или открыли другой стол
+
+  const resList = data.res.filter(r => r.table_id === id);
+  const canClaim = order && !order.waiter_id && ['waiter', 'admin', 'manager'].includes(me.role);
+
+  $('#sheet').innerHTML = `
+    <div class="sh-top">
+      <h2>Стол ${t.number} <small class="muted" style="font-weight:400">· ${t.seats} мест</small></h2>
+      <span class="chip c-${st}">${STATUS[st]}</span>
+      <button class="x" id="shClose" aria-label="Закрыть">×</button>
+    </div>
+    ${order ? `
+      <div class="row"><span class="muted">Официант</span>
+        <span>${order.waiter_id ? esc(data.names[order.waiter_id] ?? '—') : '<b style="color:#ff9d8c">не назначен</b>'}</span></div>
+      <div class="row"><span class="muted">Гостей</span><span>${order.guests_count}</span></div>` : ''}
+    ${resList.length ? `<div class="sec">Брони</div>` + resList.map(r =>
+      `<div class="row"><span>${hhmm(r.starts_at)}–${hhmm(r.ends_at)} · ${esc(r.guest_name)}</span>
+        <span class="muted">${r.guests_count} гост.</span></div>`).join('') : ''}
+    ${order ? `<div class="sec">Заказ</div>` + (items.length ? items.map(i =>
+      `<div class="row item"><span>${i.quantity}× ${esc(i.name)}
+        <small>${ITEM_ST[i.status] ?? ''}${i.added_by_type === 'tablet' ? ' · планшет' : ''}</small></span>
+        <span>${money(i.price * i.quantity)}</span></div>`).join('') : '<p class="muted">Позиций пока нет</p>') : ''}
+    ${bill ? `<div class="tot sec" style="margin-top:12px"></div><div class="tot">
+      <div class="row"><span class="muted">Блюда</span><span>${money(bill.subtotal)}</span></div>
+      ${+bill.service_amount ? `<div class="row"><span class="muted">Сервис ${+order.service_percent}%</span><span>${money(bill.service_amount)}</span></div>` : ''}
+      <div class="row big"><span>Итого</span><span>${money(bill.total)}</span></div>
+      ${+bill.paid ? `<div class="row"><span class="muted">Оплачено</span><span>${money(bill.paid)}</span></div>
+      <div class="row"><span class="muted">Остаток</span><span>${money(bill.remaining)}</span></div>` : ''}</div>` : ''}
+    ${!order && !resList.length ? '<p class="muted">Стол свободен</p>' : ''}
+    ${canClaim ? '<button class="btn" id="claim" style="margin-top:14px">Я обслуживаю</button>' : ''}`;
+
+  $('#overlay').classList.remove('hidden'); $('#sheet').classList.remove('hidden');
+  $('#shClose').onclick = closeSheet;
+  const c = $('#claim');
+  if (c) c.onclick = async () => {
+    c.disabled = true;
+    const {error} = await sb.rpc('claim_table', {p_order: order.id});
+    if (error) { toast(error.message); c.disabled = false; return; }
+    toast('Стол закреплён за вами');
+    await loadHall();
+  };
+}
+
+// ---------- Реальное время ----------
+function subscribe() {
+  if (!sb || !cafeId) return;
+  if (channel) sb.removeChannel(channel);
+  const f = `cafe_id=eq.${cafeId}`;
+  const refresh = () => { clearTimeout(debounce); debounce = setTimeout(loadHall, 300); };
+  channel = sb.channel('hall-' + cafeId);
+  ['tables', 'reservations', 'orders'].forEach(table =>
+    channel.on('postgres_changes', {event: '*', schema: 'public', table, filter: f}, refresh));
+  channel.subscribe();
+}
+
+// ---------- Запуск ----------
+(async () => {
+  if (!sb) return showLogin('Впиши Project URL и ключ в начале файла index.html');
+  const {data: {session}} = await sb.auth.getSession();
+  if (session) await start(); else showLogin();
+})();
+</script>
+</body>
+</html>
