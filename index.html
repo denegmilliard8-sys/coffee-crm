@@ -109,6 +109,26 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .qty b{min-width:20px;text-align:center}
 .mv-foot{padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card)}
 .mv-foot .sum{display:flex;justify-content:space-between;margin-bottom:8px}
+
+/* Кухня, бар, выдача */
+.ready{margin:10px 14px 0;padding:10px 12px;background:#14301f;border:1px solid var(--free);border-radius:12px}
+.mini{padding:7px 14px;border-radius:9px;border:0;background:var(--free);color:#fff;font-weight:600;white-space:nowrap}
+.mini.go{background:var(--accent)}
+.mini.off{background:transparent;border:1px solid var(--line);color:var(--muted)}
+.mini.on{background:var(--occupied);border:0;color:#fff}
+.mini.star.on{background:#c99a17}
+.qcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 14px}
+.qcard.late{border-color:var(--pay)}
+.qcard.vlate{border-color:var(--occupied)}
+.qh{display:flex;justify-content:space-between;gap:10px;font-weight:700;margin-bottom:6px}
+.qh small{font-weight:400;color:var(--muted)}
+.qi{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.qi .note{color:#ffcc3d;font-size:13px}
+.qi .done{color:#6fe3a0;font-size:13px}
+.qfoot{margin-top:8px}
+.empty{padding:30px 14px;text-align:center;color:var(--muted)}
+.sl{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.sl .nm{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -133,6 +153,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
     <span class="badge" id="shiftBadge"></span>
     <button class="logout" id="logout">Выйти</button>
   </header>
+  <div class="tabs" id="nav"></div>
   <div class="tabs" id="tabs"></div>
   <div class="legend">
     <span><i style="background:var(--free)"></i>Свободен</span>
@@ -140,7 +161,9 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
     <span><i style="background:var(--occupied)"></i>Занят</span>
     <span><i style="background:var(--pay)"></i>Ждёт оплаты</span>
   </div>
+  <div id="ready"></div>
   <div id="plan"></div>
+  <div id="queue" class="hidden"></div>
 </section>
 
 <div id="menuView" class="hidden"></div>
@@ -228,7 +251,8 @@ async function start() {
   showApp(); renderHeader();
   if (!cafeId) { $('#plan').innerHTML = '<p class="muted" style="padding:14px">Кофеен пока нет</p>'; return; }
   await loadHall(); subscribe();
-  clearInterval(timer); timer = setInterval(loadHall, 30000);
+  setView(allowedViews()[0]);
+  clearInterval(timer); timer = setInterval(refreshAll, 30000);
 }
 
 function renderHeader() {
@@ -241,7 +265,7 @@ function renderHeader() {
   const sel = $('#cafeSel');
   if (sel) sel.addEventListener('change', async () => {
     cafeId = sel.value; zoneId = null; closeSheet();
-    await loadHall(); subscribe();
+    await loadHall(); subscribe(); known = null; refreshView();
   });
 }
 
@@ -573,16 +597,189 @@ async function submitCart() {
   }
 }
 
+// ---------- Экраны: зал / кухня / бар ----------
+let view = 'hall', qTab = 'queue', queue = [], known = null, audioCtx = null;
+const VIEWS = {hall: 'Зал', kitchen: 'Кухня', bar: 'Бар'};
+
+function allowedViews() {
+  if (me.role === 'cook') return ['kitchen'];
+  if (me.role === 'bartender') return ['bar'];
+  if (me.role === 'waiter') return ['hall'];
+  return ['hall', 'kitchen', 'bar'];
+}
+function setView(v) {
+  view = v; qTab = 'queue'; known = null;
+  const hall = v === 'hall';
+  ['#tabs', '.legend', '#plan', '#ready'].forEach(sel => $(sel).classList.toggle('hidden', !hall));
+  $('#queue').classList.toggle('hidden', hall);
+  closeSheet(); renderNav(); refreshView();
+}
+function renderNav() {
+  const vs = allowedViews();
+  $('#nav').innerHTML = vs.length < 2 ? '' : vs.map(v =>
+    `<button class="tab ${v === view ? 'on' : ''}" data-v="${v}">${VIEWS[v]}</button>`).join('');
+}
+$('#nav').addEventListener('click', e => {
+  const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v);
+});
+
+async function refreshAll() { await loadHall(); await refreshView(); }
+async function refreshView() {
+  if (!cafeId || !me) return;
+  if (view === 'hall') return loadReady();
+  if (qTab === 'queue') return loadQueue();
+}
+
+// звук новых позиций (браузер разрешает звук после первого касания экрана)
+function audio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
+  catch (_) { return null; }
+}
+document.addEventListener('click', () => { const a = audio(); if (a && a.resume) a.resume(); });
+function beep() {
+  const a = audio(); if (!a) return;
+  try {
+    const o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = 0.15;
+    o.start(); o.stop(a.currentTime + 0.25);
+  } catch (_) {}
+}
+
+// ----- Готово к выдаче (зал) -----
+async function loadReady() {
+  const box = $('#ready');
+  if (!['waiter', 'admin', 'manager', 'owner'].includes(me.role)) { box.innerHTML = ''; return; }
+  const {data: rows, error} = await sb.from('order_items')
+    .select('id,name,quantity,orders!inner(table_id,waiter_id,status)')
+    .eq('cafe_id', cafeId).eq('status', 'ready')
+    .in('orders.status', ['open', 'awaiting_payment']).order('created_at');
+  if (error || view !== 'hall') return;
+  const mine = (rows || []).filter(r => me.role !== 'waiter' || r.orders.waiter_id === me.id);
+  const num = id => data.tables.find(t => t.id === id)?.number ?? '?';
+  box.innerHTML = mine.length
+    ? `<div class="ready"><div class="sec" style="margin:0 0 4px">Готово к выдаче</div>` + mine.map(r =>
+        `<div class="row"><span><b>Стол ${num(r.orders.table_id)}</b> · ${r.quantity}× ${esc(r.name)}</span>
+          <button class="mini" data-serve="${r.id}">Подано</button></div>`).join('') + '</div>'
+    : '';
+}
+$('#ready').addEventListener('click', async e => {
+  const b = e.target.closest('[data-serve]'); if (!b) return;
+  b.disabled = true;
+  const {error} = await sb.from('order_items').update({status: 'served'}).eq('id', b.dataset.serve);
+  if (error) { toast(error.message); b.disabled = false; return; }
+  loadReady();
+});
+
+// ----- Очередь кухни или бара -----
+async function loadQueue() {
+  const dest = view;
+  const {data: rows, error} = await sb.from('order_items')
+    .select('id,name,quantity,note,status,created_at,added_by_type,orders!inner(id,table_id,status,waiter_id)')
+    .eq('cafe_id', cafeId).eq('destination', dest).in('status', ['new', 'preparing', 'ready'])
+    .in('orders.status', ['open', 'awaiting_payment']).order('created_at');
+  if (view !== dest) return;
+  if (error) { toast('Не удалось загрузить очередь: ' + error.message); return; }
+  queue = rows || [];
+  const ids = new Set(queue.map(r => r.id));
+  if (known) { for (const id of ids) if (!known.has(id)) { beep(); break; } }
+  known = ids;
+  renderQueue();
+}
+
+function renderQueue() {
+  const canStop = ['cook', 'admin', 'manager', 'owner'].includes(me.role);
+  const q = $('#queue');
+  q.innerHTML = `<div class="tabs" style="padding:10px 14px 0">
+      <button class="tab ${qTab === 'queue' ? 'on' : ''}" data-qt="queue">Очередь${queue.length ? ' · ' + queue.length : ''}</button>
+      ${canStop ? `<button class="tab ${qTab === 'stop' ? 'on' : ''}" data-qt="stop">Стоп-лист</button>` : ''}
+    </div><div id="qBody"></div>`;
+  if (qTab === 'stop') { renderStop(); return; }
+
+  const groups = new Map();
+  for (const r of queue) {
+    if (!groups.has(r.orders.id)) groups.set(r.orders.id, {order: r.orders, items: []});
+    groups.get(r.orders.id).items.push(r);
+  }
+  const mins = iso => Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  const cards = [...groups.values()].map(g => {
+    const pending = g.items.filter(i => i.status !== 'ready');
+    const wait = pending.length ? mins(pending[0].created_at) : null;
+    return {...g, pending, wait};
+  }).sort((a, b) => (b.pending.length > 0) - (a.pending.length > 0) || (b.wait ?? 0) - (a.wait ?? 0));
+
+  const tnum = id => data.tables.find(t => t.id === id)?.number ?? '?';
+  $('#qBody').innerHTML = cards.length ? cards.map(c => {
+    const cls = c.wait >= 25 ? 'vlate' : c.wait >= 15 ? 'late' : '';
+    const waiter = c.order.waiter_id ? esc(data.names[c.order.waiter_id] ?? '') : 'без официанта';
+    return `<div class="qcard ${cls}">
+      <div class="qh"><span>Стол ${tnum(c.order.table_id)} <small>· ${waiter}</small></span>
+        <span>${c.wait === null ? '<span class="done">всё готово</span>' : c.wait + ' мин'}</span></div>
+      ${c.items.map(i => `<div class="qi"><div>
+          <b>${+i.quantity}×</b> ${esc(i.name)}
+          ${i.added_by_type === 'tablet' ? '<span class="tag">планшет</span>' : ''}
+          ${i.note ? `<div class="note">${esc(i.note)}</div>` : ''}</div>
+        ${i.status === 'new' ? `<button class="mini go" data-id="${i.id}" data-st="preparing">Начать</button>`
+          : i.status === 'preparing' ? `<button class="mini" data-id="${i.id}" data-st="ready">Готово</button>`
+          : '<span class="done">ждёт выдачи</span>'}</div>`).join('')}
+      ${c.pending.length > 1 ? `<div class="qfoot"><button class="mini" style="width:100%" data-all="${c.order.id}">Всё готово</button></div>` : ''}
+    </div>`;
+  }).join('') : '<div class="empty">Очередь пуста</div>';
+}
+
+$('#queue').addEventListener('click', async e => {
+  const t = e.target.closest('[data-qt]');
+  if (t) { qTab = t.dataset.qt; known = null; if (qTab === 'queue') loadQueue(); else renderQueue(); return; }
+
+  const st = e.target.closest('[data-st]');
+  if (st) {
+    st.disabled = true;
+    const {error} = await sb.from('order_items').update({status: st.dataset.st}).eq('id', st.dataset.id);
+    if (error) { toast(error.message); st.disabled = false; return; }
+    return loadQueue();
+  }
+  const all = e.target.closest('[data-all]');
+  if (all) {
+    all.disabled = true;
+    const {error} = await sb.from('order_items').update({status: 'ready'})
+      .eq('order_id', all.dataset.all).eq('destination', view).in('status', ['new', 'preparing']);
+    if (error) { toast(error.message); all.disabled = false; return; }
+    return loadQueue();
+  }
+  const sw = e.target.closest('[data-flag]');
+  if (sw) {
+    sw.disabled = true;
+    const field = sw.dataset.flag === 'stop' ? 'is_stopped' : 'is_priority';
+    const {error} = await sb.from('cafe_menu_settings').upsert(
+      {cafe_id: cafeId, item_id: sw.dataset.item, [field]: sw.dataset.on !== '1'},
+      {onConflict: 'cafe_id,item_id'});
+    if (error) { toast(error.message); sw.disabled = false; return; }
+    return renderStop();
+  }
+});
+
+// ----- Стоп-лист и приоритеты -----
+async function renderStop() {
+  const items = await loadMenuItems(); if (!items) return;
+  const body = $('#qBody'); if (!body || view === 'hall' || qTab !== 'stop') return;
+  const list = items.filter(i => i.destination === (view === 'bar' ? 'bar' : 'kitchen'))
+    .sort((a, b) => (b.stopped - a.stopped) || (b.priority - a.priority) || a.name.localeCompare(b.name));
+  body.innerHTML = list.length ? list.map(i => `<div class="sl">
+      <div class="nm">${esc(i.name)} <span class="muted">${esc(i.category || '')}</span></div>
+      <button class="mini star ${i.priority ? 'on' : 'off'}" data-flag="pri" data-item="${i.id}" data-on="${i.priority ? 1 : 0}">★</button>
+      <button class="mini ${i.stopped ? 'on' : 'off'}" data-flag="stop" data-item="${i.id}" data-on="${i.stopped ? 1 : 0}">${i.stopped ? 'В стопе' : 'Стоп'}</button>
+    </div>`).join('') : '<div class="empty">Блюд нет</div>';
+}
+
 // ---------- Реальное время ----------
 function subscribe() {
   if (!sb || !cafeId) return;
   if (channel) sb.removeChannel(channel);
   const f = `cafe_id=eq.${cafeId}`;
-  const refresh = () => { clearTimeout(debounce); debounce = setTimeout(loadHall, 300); };
+  const refresh = () => { clearTimeout(debounce); debounce = setTimeout(refreshAll, 300); };
   channel = sb.channel('hall-' + cafeId);
   ['tables', 'reservations', 'orders', 'order_items'].forEach(table =>
     channel.on('postgres_changes', {event: '*', schema: 'public', table, filter: f}, refresh));
-  channel.on('postgres_changes', {event: '*', schema: 'public', table: 'cafe_menu_settings', filter: f}, () => { if (menu) refreshMenuItems(); });
+  channel.on('postgres_changes', {event: '*', schema: 'public', table: 'cafe_menu_settings', filter: f}, () => { if (menu) refreshMenuItems(); if (view !== 'hall' && qTab === 'stop') renderStop(); });
   channel.subscribe();
 }
 
