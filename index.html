@@ -137,6 +137,44 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .amt{width:100%;padding:12px 14px;font-size:20px;font-weight:700;background:var(--bg);border:1px solid var(--line);border-radius:10px}
 .pq{display:flex;gap:8px;margin-top:8px}
 .pq .mini{flex:1}
+
+/* Сеть */
+.ntot{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:10px 14px}
+.ntot div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.ntot small{display:block;color:var(--muted);font-size:12px}
+.ntot b{font-size:17px}
+.ncard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 14px;cursor:pointer}
+.ncard .nh{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.ncard .nh b{font-size:16px}
+.ncard .na{color:var(--muted);font-size:13px;margin:2px 0 8px}
+.ncard .nr{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:2px 0}
+.ncard .nr span:first-child{color:var(--muted)}
+.nday{padding:10px 14px 0;color:var(--muted);font-size:13px;display:flex;justify-content:space-between;align-items:center}
+
+/* Смена и отчёты */
+.shiftbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px 0}
+.shiftbar .sbl{flex:1;font-size:13px;color:var(--muted);min-width:110px}
+#panel{position:fixed;inset:0;z-index:35;background:var(--bg);display:flex;flex-direction:column}
+.pbody{flex:1;overflow-y:auto;padding:14px}
+.pbody h3{margin:18px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.pbody h3:first-child{margin-top:0}
+.tw{overflow-x:auto}
+.rt{width:100%;border-collapse:collapse;font-size:13px}
+.rt th,.rt td{padding:6px 5px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.rt td:first-child,.rt th:first-child{text-align:left;white-space:normal}
+.rt th{color:var(--muted);font-weight:500}
+.rt .low{color:#ff9d8c}
+.rhead{margin-bottom:6px}
+.rhead b{font-size:18px}
+.pact{display:flex;gap:8px;margin-top:16px}
+.pact .btn{flex:1}
+@media print{
+  body > *:not(#panel){display:none !important}
+  #panel{position:static;display:block}
+  .pbody{overflow:visible}
+  .no-print{display:none !important}
+  html,body,#panel,#panel *{background:#fff !important;color:#000 !important;border-color:#999 !important}
+}
 </style>
 </head>
 <body>
@@ -162,6 +200,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
     <button class="logout" id="logout">Выйти</button>
   </header>
   <div class="tabs" id="nav"></div>
+  <div class="shiftbar hidden" id="shiftbar"></div>
   <div class="tabs" id="tabs"></div>
   <div class="legend">
     <span><i style="background:var(--free)"></i>Свободен</span>
@@ -172,9 +211,11 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
   <div id="ready"></div>
   <div id="plan"></div>
   <div id="queue" class="hidden"></div>
+  <div id="network" class="hidden"></div>
 </section>
 
 <div id="menuView" class="hidden"></div>
+<div id="panel" class="hidden"></div>
 <div id="overlay" class="hidden"></div>
 <div id="sheet" class="hidden"></div>
 <div id="toast" class="hidden"></div>
@@ -203,7 +244,9 @@ const STATUS = {free:'Свободен', reserved:'Бронь', occupied:'Зан
 const ITEM_ST = {new:'новое', preparing:'готовится', ready:'готово', served:'подано'};
 
 let me = null, cafes = [], cafeId = null, zoneId = null, channel = null;
-let data = {zones: [], tables: [], elements: [], res: [], names: {}, shift: null};
+const savedCafe = () => { try { return localStorage.getItem('lastCafe'); } catch (_) { return null; } };
+const saveCafe = id => { try { localStorage.setItem('lastCafe', id); } catch (_) {} };
+let data = {zones: [], tables: [], elements: [], res: [], names: {}, staff: [], shift: null};
 let openTableId = null, timer = null, toastT = null, debounce = null;
 
 function toast(msg) {
@@ -250,7 +293,7 @@ async function start() {
   if (me.role === 'owner') {
     const {data: cs} = await sb.from('cafes').select('id,name').order('name');
     cafes = cs || [];
-    cafeId = cafes[0]?.id ?? null;
+    cafeId = cafes.find(c => c.id === savedCafe())?.id ?? cafes[0]?.id ?? null;
   } else {
     const {data: cs} = await sb.from('cafes').select('id,name').eq('id', me.cafe_id);
     cafes = cs || [];
@@ -272,7 +315,7 @@ function renderHeader() {
   $('#hSub').textContent = `${me.full_name} · ${ROLES[me.role] ?? me.role}`;
   const sel = $('#cafeSel');
   if (sel) sel.addEventListener('change', async () => {
-    cafeId = sel.value; zoneId = null; closeSheet();
+    cafeId = sel.value; saveCafe(cafeId); zoneId = null; closeSheet();
     await loadHall(); subscribe(); known = null; refreshView();
   });
 }
@@ -288,14 +331,15 @@ async function loadHall() {
     sb.from('floor_elements').select('id,zone_id,type,label,x,y,width,height,rotation').eq('cafe_id', cafeId),
     sb.from('reservations').select('id,table_id,guest_name,guests_count,starts_at,ends_at,note')
       .eq('cafe_id', cafeId).eq('status', 'active').gt('ends_at', nowIso).order('starts_at'),
-    sb.from('shifts').select('id').eq('cafe_id', cafeId).eq('status', 'open').maybeSingle(),
-    sb.from('profiles').select('id,full_name').eq('cafe_id', cafeId)
+    sb.from('shifts').select('id,opened_at').eq('cafe_id', cafeId).eq('status', 'open').maybeSingle(),
+    sb.from('profiles').select('id,full_name,role,is_active').eq('cafe_id', cafeId)
   ]);
   const failed = [z, t, e, r].find(x => x.error);
   if (failed) { toast('Не удалось загрузить зал: ' + failed.error.message); return; }
   data = {
     zones: z.data || [], tables: t.data || [], elements: e.data || [], res: r.data || [],
     names: Object.fromEntries((pr.data || []).map(p => [p.id, p.full_name])),
+    staff: pr.data || [],
     shift: sh.data || null
   };
   if (!zoneId || !data.zones.some(x => x.id === zoneId)) zoneId = data.zones[0]?.id ?? null;
@@ -307,6 +351,7 @@ function renderShift() {
   const b = $('#shiftBadge');
   b.textContent = data.shift ? 'Смена открыта' : 'Смена не открыта';
   b.className = 'badge ' + (data.shift ? 'ok' : 'no');
+  renderShiftBar();
 }
 
 function renderTabs() {
@@ -676,20 +721,23 @@ async function submitCart() {
 
 // ---------- Экраны: зал / кухня / бар ----------
 let view = 'hall', qTab = 'queue', queue = [], known = null, audioCtx = null;
-const VIEWS = {hall: 'Зал', kitchen: 'Кухня', bar: 'Бар'};
+const VIEWS = {network: 'Сеть', hall: 'Зал', kitchen: 'Кухня', bar: 'Бар'};
 
 function allowedViews() {
   if (me.role === 'cook') return ['kitchen'];
   if (me.role === 'bartender') return ['bar'];
   if (me.role === 'waiter') return ['hall'];
+  if (me.role === 'owner') return ['network', 'hall', 'kitchen', 'bar'];
   return ['hall', 'kitchen', 'bar'];
 }
 function setView(v) {
   view = v; qTab = 'queue'; known = null;
   const hall = v === 'hall';
   ['#tabs', '.legend', '#plan', '#ready'].forEach(sel => $(sel).classList.toggle('hidden', !hall));
-  $('#queue').classList.toggle('hidden', hall);
-  closeSheet(); renderNav(); refreshView();
+  $('#queue').classList.toggle('hidden', v !== 'kitchen' && v !== 'bar');
+  $('#network').classList.toggle('hidden', v !== 'network');
+  closeSheet(); renderNav(); renderShiftBar();
+  (v === 'network' ? Promise.resolve() : loadHall()).then(refreshView);
 }
 function renderNav() {
   const vs = allowedViews();
@@ -700,9 +748,10 @@ $('#nav').addEventListener('click', e => {
   const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v);
 });
 
-async function refreshAll() { await loadHall(); await refreshView(); }
+async function refreshAll() { if (view !== 'network') await loadHall(); await refreshView(); }
 async function refreshView() {
   if (!cafeId || !me) return;
+  if (view === 'network') return loadNetwork();
   if (view === 'hall') return loadReady();
   if (qTab === 'queue') return loadQueue();
 }
@@ -845,6 +894,275 @@ async function renderStop() {
       <button class="mini star ${i.priority ? 'on' : 'off'}" data-flag="pri" data-item="${i.id}" data-on="${i.priority ? 1 : 0}">★</button>
       <button class="mini ${i.stopped ? 'on' : 'off'}" data-flag="stop" data-item="${i.id}" data-on="${i.stopped ? 1 : 0}">${i.stopped ? 'В стопе' : 'Стоп'}</button>
     </div>`).join('') : '<div class="empty">Блюд нет</div>';
+}
+
+// ---------- Смена и отчёты ----------
+const dt = iso => iso ? new Date(iso).toLocaleString('ru-RU', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '—';
+const nf = n => new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 1}).format(Number(n) || 0);
+const UNITS = {g: 'г', ml: 'мл', pcs: 'шт'};
+const WH = {kitchen: 'Склад кухни', bar: 'Склад бара'};
+let lastReport = null, reportsCache = [];
+
+function panel(title, body) {
+  const p = $('#panel');
+  p.innerHTML = `<div class="mv-head no-print"><h2>${title}</h2><button class="x" data-p="close" aria-label="Закрыть">×</button></div>
+    <div class="pbody">${body}</div>`;
+  p.classList.remove('hidden');
+}
+function closePanel() { $('#panel').classList.add('hidden'); $('#panel').innerHTML = ''; }
+const waiters = () => data.staff.filter(p => p.role === 'waiter' && p.is_active);
+
+function renderShiftBar() {
+  const box = $('#shiftbar');
+  const can = me && ['admin', 'manager', 'owner'].includes(me.role) && view !== 'network';
+  box.classList.toggle('hidden', !can);
+  if (!can) { box.innerHTML = ''; return; }
+  box.innerHTML = data.shift
+    ? `<span class="sbl">Смена с ${hhmm(data.shift.opened_at)}</span>
+       <button class="mini off" data-sh="staff">Состав</button>
+       <button class="mini off" data-sh="reports">Отчёты</button>
+       <button class="mini on" data-sh="close">Закрыть смену</button>`
+    : `<span class="sbl">Смена не открыта</span>
+       <button class="mini off" data-sh="reports">Отчёты</button>
+       <button class="mini go" data-sh="open">Открыть смену</button>`;
+}
+$('#shiftbar').addEventListener('click', e => {
+  const b = e.target.closest('[data-sh]'); if (!b) return;
+  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog})[b.dataset.sh]();
+});
+
+function shiftOpenDialog() {
+  const ws = waiters();
+  panel('Открыть смену', `<p class="muted">Кто работает в этой смене (официанты):</p>
+    ${ws.length ? ws.map(w => `<label class="sl"><input type="checkbox" data-w="${w.id}" checked>
+        <span class="nm">${esc(w.full_name)}</span></label>`).join('')
+      : '<p class="muted">В кофейне пока нет официантов. Смену можно открыть и добавить их позже.</p>'}
+    <button class="btn" data-p="doOpen" style="margin-top:16px">Открыть смену</button>`);
+}
+async function doOpenShift(btn) {
+  btn.disabled = true;
+  const ids = [...document.querySelectorAll('#panel [data-w]:checked')].map(x => x.dataset.w);
+  const {data: sh, error} = await sb.from('shifts').insert({cafe_id: cafeId}).select('id').single();
+  if (error) {
+    toast(error.code === '23505' ? 'Смена уже открыта' : error.message);
+    btn.disabled = false; return;
+  }
+  if (ids.length) {
+    const {error: e2} = await sb.from('shift_staff').insert(ids.map(id => ({shift_id: sh.id, profile_id: id})));
+    if (e2) toast('Смена открыта, но состав не сохранён: ' + e2.message);
+  }
+  closePanel(); toast('Смена открыта'); await loadHall();
+}
+
+async function shiftStaffDialog() {
+  if (!data.shift) return;
+  const {data: rows, error} = await sb.from('shift_staff').select('profile_id').eq('shift_id', data.shift.id);
+  if (error) return toast(error.message);
+  const inS = new Set((rows || []).map(r => r.profile_id));
+  const ws = waiters();
+  panel('Состав смены', `<p class="muted">Официанты в смене. Изменения сохраняются сразу.</p>
+    ${ws.length ? ws.map(w => `<label class="sl"><input type="checkbox" data-sw="${w.id}" ${inS.has(w.id) ? 'checked' : ''}>
+        <span class="nm">${esc(w.full_name)}</span></label>`).join('') : '<p class="muted">Официантов нет</p>'}`);
+}
+$('#panel').addEventListener('change', async e => {
+  const c = e.target.closest('[data-sw]'); if (!c || !data.shift) return;
+  c.disabled = true;
+  const {error} = c.checked
+    ? await sb.from('shift_staff').insert({shift_id: data.shift.id, profile_id: c.dataset.sw})
+    : await sb.from('shift_staff').delete().eq('shift_id', data.shift.id).eq('profile_id', c.dataset.sw);
+  if (error) { toast(error.message); c.checked = !c.checked; }
+  c.disabled = false;
+});
+
+function shiftCloseDialog() {
+  if (!data.shift) return;
+  panel('Закрыть смену', `<p>Смена будет закрыта, а отчёт сформирован и сохранён. <b>Открыть её снова нельзя.</b></p>
+    <p class="muted">Все заказы должны быть оплачены, иначе система не даст закрыть смену.</p>
+    <div class="pact"><button class="btn ghost" data-p="close">Отмена</button>
+      <button class="btn" data-p="doClose" style="background:var(--occupied)">Закрыть и сформировать отчёт</button></div>`);
+}
+async function doCloseShift(btn) {
+  btn.disabled = true;
+  const {data: rep, error} = await sb.rpc('close_shift', {p_shift: data.shift.id});
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  toast('Смена закрыта'); await loadHall(); showReport(rep);
+}
+
+async function reportsDialog() {
+  const {data: rows, error} = await sb.from('shift_reports').select('shift_id,created_at,data')
+    .eq('cafe_id', cafeId).order('created_at', {ascending: false}).limit(30);
+  if (error) return toast(error.message);
+  reportsCache = rows || [];
+  panel('Отчёты смен', `${data.shift ? '<button class="btn ghost" data-p="live" style="margin-bottom:10px">Текущая смена (без закрытия)</button>' : ''}
+    ${reportsCache.length ? reportsCache.map((r, i) => `<div class="sl" data-p="rep" data-i="${i}" style="cursor:pointer">
+        <div class="nm">${dt(r.data.shift.opened_at)} — ${dt(r.data.shift.closed_at)}
+          <div class="muted">Продажи ${money(r.data.sales.total)} · заказов ${r.data.sales.orders}</div></div><span>›</span></div>`).join('')
+      : '<p class="muted">Закрытых смен пока нет</p>'}`);
+}
+async function liveReport(btn) {
+  btn.disabled = true;
+  const {data: rep, error} = await sb.rpc('build_shift_report', {p_shift: data.shift.id});
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  showReport(rep);
+}
+
+function reportHtml(r) {
+  const m = r.money, sl = r.sales;
+  const mrow = (label, o) => `<tr><td>${label}</td><td>${money(o.cash)}</td><td>${money(o.kaspi)}</td><td>${money(o.halyk)}</td><td><b>${money(o.total)}</b></td></tr>`;
+  const pay = r.waiters.reduce((a, w) => a + Number(w.earned), 0);
+  const wh = k => r.stock.filter(x => x.warehouse === k);
+  const stockTable = k => wh(k).length ? `<h3>${WH[k]}</h3><div class="tw"><table class="rt">
+      <tr><th>Продукт</th><th>Было</th><th>Приход</th><th>Продано</th><th>Списано</th><th>Инвент.</th><th>Осталось</th></tr>
+      ${wh(k).map(x => `<tr><td>${esc(x.name)}</td><td>${nf(x.opening)}</td><td>${nf(x.received)}</td><td>${nf(x.sold)}</td>
+        <td>${nf(x.written_off)}</td><td>${nf(x.adjusted)}</td>
+        <td class="${x.low ? 'low' : ''}"><b>${nf(x.closing)} ${UNITS[x.unit] ?? x.unit}</b>${x.low ? ' · мало' : ''}</td></tr>`).join('')}
+    </table></div>` : '';
+  return `<div class="rhead"><b>${esc(r.shift.cafe)}</b><div class="muted">${esc(r.shift.address || '')}</div>
+      <div class="muted">${dt(r.shift.opened_at)} — ${r.shift.closed_at ? dt(r.shift.closed_at) : 'смена идёт'}
+        · открыл ${esc(r.shift.opened_by || '—')}${r.shift.closed_by ? ', закрыл ' + esc(r.shift.closed_by) : ''}</div></div>
+    <h3>Продажи</h3>
+    <div class="row"><span>Оплаченных заказов</span><span>${sl.orders}</span></div>
+    <div class="row"><span>Гостей</span><span>${sl.guests}</span></div>
+    <div class="row"><span>Блюда и напитки</span><span>${money(sl.subtotal)}</span></div>
+    <div class="row"><span>Сервисный сбор</span><span>${money(sl.service)}</span></div>
+    <div class="row"><b>Итого</b><b>${money(sl.total)}</b></div>
+    <h3>Деньги по кассам</h3><div class="tw"><table class="rt">
+      <tr><th></th><th>Нал</th><th>Kaspi</th><th>Halyk</th><th>Всего</th></tr>
+      ${mrow('Приход', m.income)}${mrow('Возвраты', m.refunds)}${mrow('Расходы', m.expenses)}${mrow('<b>Итог</b>', m.net)}
+    </table></div>
+    ${r.expenses_list.length ? `<h3>Расходы</h3>${r.expenses_list.map(x =>
+      `<div class="row"><span>${esc(x.category)}${x.note ? ' · ' + esc(x.note) : ''} <small class="muted">${METHODS[x.method] ?? x.method}</small></span><span>${money(x.amount)}</span></div>`).join('')}` : ''}
+    ${r.dishes.length ? `<h3>Продано</h3><div class="tw"><table class="rt"><tr><th>Позиция</th><th>Кол-во</th><th>Сумма</th></tr>
+      ${r.dishes.map(d => `<tr><td>${esc(d.name)}</td><td>${nf(d.quantity)}</td><td>${money(d.amount)}</td></tr>`).join('')}</table></div>` : ''}
+    ${stockTable('kitchen')}${stockTable('bar')}
+    ${r.waiters.length ? `<h3>Официанты</h3><div class="tw"><table class="rt">
+      <tr><th>Имя</th><th>Столов</th><th>Гостей</th><th>Выручка</th><th>Оклад</th><th>%</th><th>Заработано</th></tr>
+      ${r.waiters.map(w => `<tr><td>${esc(w.name)}</td><td>${w.tables}</td><td>${w.guests}</td><td>${money(w.revenue)}</td>
+        <td>${money(w.base_pay)}</td><td>${nf(w.percent)}</td><td><b>${money(w.earned)}</b></td></tr>`).join('')}
+      <tr><td><b>К выплате</b></td><td></td><td></td><td></td><td></td><td></td><td><b>${money(pay)}</b></td></tr></table></div>` : ''}
+    ${r.orders_without_waiter ? `<p class="muted">Заказов без официанта: ${r.orders_without_waiter} (в зарплату не входят)</p>` : ''}`;
+}
+function showReport(rep) {
+  lastReport = rep;
+  panel('Отчёт смены', reportHtml(rep) + `<div class="pact no-print">
+    <button class="btn" data-p="xlsx">Excel</button><button class="btn" data-p="print">PDF</button></div>
+    <p class="muted no-print" style="font-size:13px">PDF: в окне печати выбери «Сохранить как PDF».</p>`);
+}
+
+let xlsxP = null;
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return xlsxP ||= new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload = () => res(window.XLSX);
+    sc.onerror = () => { xlsxP = null; rej(new Error('Не удалось загрузить библиотеку Excel. Проверьте интернет')); };
+    document.head.appendChild(sc);
+  });
+}
+async function exportXlsx(btn) {
+  const r = lastReport; if (!r) return;
+  btn.disabled = true;
+  try {
+    const X = await loadXlsx(), m = r.money, sl = r.sales;
+    const book = X.utils.book_new();
+    const add = (name, rows, widths) => {
+      const ws = X.utils.aoa_to_sheet(rows);
+      ws['!cols'] = (widths || []).map(w => ({wch: w}));
+      X.utils.book_append_sheet(book, ws, name);
+    };
+    add('Итоги', [
+      ['Кофейня', r.shift.cafe], ['Адрес', r.shift.address || ''],
+      ['Смена открыта', dt(r.shift.opened_at)], ['Смена закрыта', r.shift.closed_at ? dt(r.shift.closed_at) : ''],
+      ['Открыл', r.shift.opened_by || ''], ['Закрыл', r.shift.closed_by || ''], [],
+      ['Продажи'], ['Оплаченных заказов', sl.orders], ['Гостей', sl.guests],
+      ['Блюда и напитки', +sl.subtotal], ['Сервисный сбор', +sl.service], ['Итого', +sl.total], [],
+      ['Деньги по кассам', 'Наличные', 'Kaspi', 'Halyk', 'Всего'],
+      ['Приход', +m.income.cash, +m.income.kaspi, +m.income.halyk, +m.income.total],
+      ['Возвраты', +m.refunds.cash, +m.refunds.kaspi, +m.refunds.halyk, +m.refunds.total],
+      ['Расходы', +m.expenses.cash, +m.expenses.kaspi, +m.expenses.halyk, +m.expenses.total],
+      ['Итог', +m.net.cash, +m.net.kaspi, +m.net.halyk, +m.net.total]], [24, 16, 14, 14, 14]);
+    add('Расходы', [['Категория', 'Примечание', 'Касса', 'Сумма'],
+      ...r.expenses_list.map(x => [x.category, x.note || '', METHODS[x.method] ?? x.method, +x.amount])], [22, 30, 12, 14]);
+    add('Продано', [['Позиция', 'Количество', 'Сумма'], ...r.dishes.map(d => [d.name, +d.quantity, +d.amount])], [30, 12, 14]);
+    add('Склад', [['Склад', 'Продукт', 'Ед.', 'Было', 'Приход', 'Продано', 'Списано', 'Инвентаризация', 'Осталось', 'Мало'],
+      ...r.stock.map(x => [WH[x.warehouse], x.name, UNITS[x.unit] ?? x.unit, +x.opening, +x.received, +x.sold,
+        +x.written_off, +x.adjusted, +x.closing, x.low ? 'да' : ''])], [14, 24, 6, 10, 10, 10, 10, 14, 10, 6]);
+    add('Официанты', [['Имя', 'Столов', 'Гостей', 'Выручка', 'Оклад', '%', 'Заработано'],
+      ...r.waiters.map(w => [w.name, +w.tables, +w.guests, +w.revenue, +w.base_pay, +w.percent, +w.earned])], [24, 8, 8, 14, 12, 6, 14]);
+    const day = new Date(r.shift.opened_at).toISOString().slice(0, 10);
+    X.writeFile(book, `Otchet_smeny_${day}.xlsx`);
+  } catch (e) { toast(e.message || 'Не удалось создать Excel'); }
+  btn.disabled = false;
+}
+
+$('#panel').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]'); if (!b) return;
+  const a = b.dataset.p;
+  if (a === 'close') closePanel();
+  else if (a === 'doOpen') doOpenShift(b);
+  else if (a === 'doClose') doCloseShift(b);
+  else if (a === 'live') liveReport(b);
+  else if (a === 'rep') showReport(reportsCache[Number(b.dataset.i)].data);
+  else if (a === 'xlsx') exportXlsx(b);
+  else if (a === 'print') window.print();
+});
+
+// ---------- Сеть (для владельца) ----------
+let net = null, netQ = '';
+async function loadNetwork() {
+  const {data: d, error} = await sb.rpc('network_overview');
+  if (view !== 'network') return;
+  if (error) { toast('Не удалось загрузить сеть: ' + error.message); return; }
+  net = d; renderNetwork();
+}
+function renderNetwork() {
+  const box = $('#network');
+  if (!box.dataset.init) {
+    box.innerHTML = `<div class="mv-tools"><input id="netSearch" type="search" placeholder="Поиск кофейни"></div>
+      <div class="nday"><span id="netDay"></span><button class="mini off" id="netRefresh">Обновить</button></div>
+      <div class="ntot" id="netTotal"></div><div id="netList"></div>`;
+    box.dataset.init = '1';
+    $('#netSearch').oninput = e => { netQ = e.target.value; renderNetwork(); };
+    $('#netRefresh').onclick = loadNetwork;
+    $('#netList').onclick = e => {
+      const c = e.target.closest('[data-cafe]'); if (c) openCafe(c.dataset.cafe);
+    };
+  }
+  const all = (net && net.cafes) || [];
+  const sum = f => all.reduce((a, c) => a + Number(c[f] || 0), 0);
+  const income = sum('cash') + sum('kaspi') + sum('halyk');
+  $('#netDay').textContent = net ? 'Сегодня, ' + new Date(net.day + 'T00:00:00').toLocaleDateString('ru-RU', {day: 'numeric', month: 'long'}) : '';
+  $('#netTotal').innerHTML = `
+    <div><small>Выручка сети</small><b>${money(income)}</b></div>
+    <div><small>Возвраты</small><b>${money(sum('refunds'))}</b></div>
+    <div><small>Гостей в залах</small><b>${sum('guests_now')}</b></div>
+    <div><small>Смен открыто</small><b>${all.filter(c => c.shift_open).length} из ${all.length}</b></div>
+    <div><small>Наличные</small><b>${money(sum('cash'))}</b></div>
+    <div><small>Kaspi / Halyk</small><b>${money(sum('kaspi'))} / ${money(sum('halyk'))}</b></div>`;
+  const q = netQ.trim().toLowerCase();
+  const list = all.filter(c => !q || (c.name + ' ' + (c.address || '')).toLowerCase().includes(q))
+    .sort((a, b) => (b.shift_open - a.shift_open) || a.name.localeCompare(b.name));
+  $('#netList').innerHTML = list.length ? list.map(c => {
+    const inc = Number(c.cash) + Number(c.kaspi) + Number(c.halyk);
+    return `<div class="ncard" data-cafe="${c.id}">
+      <div class="nh"><b>${esc(c.name)}</b>
+        <span class="badge ${c.shift_open ? 'ok' : 'no'}">${c.shift_open ? 'Смена открыта' : 'Смена закрыта'}</span></div>
+      <div class="na">${esc(c.address || '')}</div>
+      <div class="nr"><span>Столы занято</span><span>${c.tables_busy} из ${c.tables_total}</span></div>
+      <div class="nr"><span>Гостей сейчас</span><span>${c.guests_now}</span></div>
+      <div class="nr"><span>Официантов в смене</span><span>${c.staff_on_shift}</span></div>
+      <div class="nr"><span>Заказов оплачено</span><span>${c.orders_today}</span></div>
+      <div class="nr"><span>Выручка</span><b>${money(inc)}</b></div>
+      <div class="nr"><span>Нал / Kaspi / Halyk</span><span>${money(c.cash)} / ${money(c.kaspi)} / ${money(c.halyk)}</span></div>
+      ${+c.refunds ? `<div class="nr"><span>Возвраты</span><span>${money(c.refunds)}</span></div>` : ''}
+      ${+c.expenses ? `<div class="nr"><span>Расходы</span><span>${money(c.expenses)}</span></div>` : ''}
+    </div>`;
+  }).join('') : '<div class="empty">Ничего не найдено</div>';
+}
+async function openCafe(id) {
+  cafeId = id; saveCafe(id); zoneId = null;
+  renderHeader(); subscribe(); setView('hall');
 }
 
 // ---------- Реальное время ----------
