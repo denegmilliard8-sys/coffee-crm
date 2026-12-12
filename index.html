@@ -129,6 +129,14 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .empty{padding:30px 14px;text-align:center;color:var(--muted)}
 .sl{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .sl .nm{flex:1;min-width:0}
+
+/* Оплата */
+.pm{display:flex;gap:8px;margin:8px 0}
+.pmb{flex:1;padding:11px 4px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:600}
+.pmb.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.amt{width:100%;padding:12px 14px;font-size:20px;font-weight:700;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.pq{display:flex;gap:8px;margin-top:8px}
+.pq .mini{flex:1}
 </style>
 </head>
 <body>
@@ -376,30 +384,63 @@ function closeSheet() {
 }
 $('#overlay').addEventListener('click', closeSheet);
 
+const METHODS = {cash: 'Наличные', kaspi: 'Kaspi', halyk: 'Halyk'};
+let payState = {tableId: null, method: 'cash', amount: null};
+
+async function setOrderStatus(id, status, msg) {
+  const {error} = await sb.from('orders').update({status}).eq('id', id);
+  if (error) return toast(error.message);
+  toast(msg); await loadHall();
+}
+
 async function openTable(id) {
   const t = data.tables.find(x => x.id === id); if (!t) return closeSheet();
   openTableId = id;
+  if (payState.tableId !== id) payState = {tableId: id, method: 'cash', amount: null};
   const st = tableState(t);
   const [o] = await Promise.all([
     sb.from('orders').select('id,status,waiter_id,guests_count,service_percent')
       .eq('table_id', id).in('status', ['open', 'awaiting_payment']).maybeSingle()
   ]);
   const order = o.data;
-  let items = [], bill = null;
+  let items = [], bill = null, pays = [];
   if (order) {
-    const [i, b] = await Promise.all([
+    const [i, b, pp] = await Promise.all([
       sb.from('order_items').select('name,quantity,price,status,added_by_type')
         .eq('order_id', order.id).neq('status', 'cancelled').order('created_at'),
       sb.from('order_bills').select('subtotal,service_amount,total,paid,remaining')
-        .eq('order_id', order.id).maybeSingle()
+        .eq('order_id', order.id).maybeSingle(),
+      sb.from('payments').select('method,amount,created_at').eq('order_id', order.id).order('created_at')
     ]);
-    items = i.data || []; bill = b.data;
+    items = i.data || []; bill = b.data; pays = pp.data || [];
   }
   if (openTableId !== id) return;   // пока грузили, закрыли или открыли другой стол
 
   const resList = data.res.filter(r => r.table_id === id);
   const canClaim = order && !order.waiter_id && ['waiter', 'admin', 'manager'].includes(me.role);
   const canOrder = ['waiter', 'admin', 'manager', 'owner'].includes(me.role) && (!order || order.status === 'open');
+  const rem = bill ? Number(bill.remaining) : 0;
+  let payHtml = '';
+  if (order && bill) {
+    const canPay = ['waiter', 'admin', 'manager', 'owner'].includes(me.role);
+    const canPct = ['admin', 'manager', 'owner'].includes(me.role) && !pays.length;
+    if (pays.length) payHtml += '<div class="sec">Оплаты</div>' + pays.map(p =>
+      `<div class="row"><span>${METHODS[p.method] ?? p.method} <small class="muted">${hhmm(p.created_at)}</small></span><span>${money(p.amount)}</span></div>`).join('');
+    if (canPay && items.length) {
+      if (order.status === 'open') {
+        payHtml += '<button class="btn" id="askBill" style="margin-top:14px">Счёт и оплата</button>';
+      } else {
+        payHtml += `<div class="sec">Принять оплату</div>
+          <div class="pm">${Object.entries(METHODS).map(([k, v]) =>
+            `<button class="pmb ${payState.method === k ? 'on' : ''}" data-pm="${k}">${v}</button>`).join('')}</div>
+          <input id="payAmt" class="amt" type="number" inputmode="decimal" min="1" step="1" value="${payState.amount ?? rem}">
+          <div class="pq"><button class="mini off" id="payAll">Вся сумма</button><button class="mini off" id="payHalf">Половина</button></div>
+          <button class="btn" id="payBtn" style="margin-top:10px">Принять оплату</button>
+          <button class="btn ghost" id="backOpen" style="margin-top:8px">Вернуть в заказ</button>`;
+      }
+    }
+    if (canPct) payHtml += `<button class="btn ghost" id="editPct" style="margin-top:8px">Сервис ${+order.service_percent}% · изменить</button>`;
+  }
 
   $('#sheet').innerHTML = `
     <div class="sh-top">
@@ -424,6 +465,7 @@ async function openTable(id) {
       <div class="row big"><span>Итого</span><span>${money(bill.total)}</span></div>
       ${+bill.paid ? `<div class="row"><span class="muted">Оплачено</span><span>${money(bill.paid)}</span></div>
       <div class="row"><span class="muted">Остаток</span><span>${money(bill.remaining)}</span></div>` : ''}</div>` : ''}
+    ${payHtml}
     ${!order && !resList.length ? '<p class="muted">Стол свободен</p>' : ''}
     ${canClaim ? '<button class="btn" id="claim" style="margin-top:14px">Я обслуживаю</button>' : ''}
     ${canOrder ? `<button class="btn" id="addItems" style="margin-top:10px">${order ? 'Добавить блюда' : 'Открыть заказ'}</button>` : ''}`;
@@ -431,6 +473,41 @@ async function openTable(id) {
   $('#overlay').classList.remove('hidden'); $('#sheet').classList.remove('hidden');
   $('#shClose').onclick = closeSheet;
   const ai = $('#addItems'); if (ai) ai.onclick = () => openMenu(t, order);
+  const ab = $('#askBill'); if (ab) ab.onclick = () => setOrderStatus(order.id, 'awaiting_payment', 'Счёт выставлен');
+  const bo = $('#backOpen'); if (bo) bo.onclick = () => setOrderStatus(order.id, 'open', 'Заказ снова открыт');
+  document.querySelectorAll('#sheet [data-pm]').forEach(b => b.onclick = () => {
+    payState.method = b.dataset.pm;
+    document.querySelectorAll('#sheet [data-pm]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  const pa = $('#payAmt');
+  if (pa) {
+    pa.oninput = () => { payState.amount = pa.value; };
+    $('#payAll').onclick = () => { pa.value = rem; payState.amount = String(rem); };
+    $('#payHalf').onclick = () => { pa.value = Math.ceil(rem / 2); payState.amount = pa.value; };
+    $('#payBtn').onclick = async e => {
+      const amt = Number(pa.value);
+      if (!(amt > 0)) return toast('Введите сумму');
+      if (amt > rem) return toast('Сумма больше остатка: ' + money(rem));
+      e.target.disabled = true;
+      const {error} = await sb.from('payments').insert(
+        {cafe_id: cafeId, order_id: order.id, method: payState.method, amount: amt, created_by: me.id});
+      if (error) { toast(error.message); e.target.disabled = false; return; }
+      payState.amount = null;
+      if (amt >= rem) { closeSheet(); toast('Стол оплачен и освобождён'); }
+      else toast('Принято ' + money(amt) + ' · остаток ' + money(rem - amt));
+      await loadHall();
+    };
+  }
+  const ep = $('#editPct');
+  if (ep) ep.onclick = async () => {
+    const v = prompt('Сервисный сбор, % (0–100):', order.service_percent);
+    if (v === null) return;
+    const n = Number(String(v).replace(',', '.'));
+    if (!(n >= 0 && n <= 100)) return toast('Введите число от 0 до 100');
+    const {error} = await sb.from('orders').update({service_percent: n}).eq('id', order.id);
+    if (error) return toast(error.message);
+    await loadHall();
+  };
   const c = $('#claim');
   if (c) c.onclick = async () => {
     c.disabled = true;
