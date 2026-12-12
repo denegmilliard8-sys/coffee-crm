@@ -204,6 +204,10 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .edprops input,.edprops select{padding:8px 10px;border-radius:9px;background:var(--bg);border:1px solid var(--line);width:100px}
 .edprops input[type=text]{width:140px}
 .edr{display:flex;align-items:center;gap:6px}
+
+/* Склад */
+.fl{display:block;margin-top:12px;font-size:13px;color:var(--muted)}
+.fl .amt{margin-top:4px;font-size:16px;font-weight:400}
 </style>
 </head>
 <body>
@@ -784,6 +788,7 @@ async function refreshView() {
   if (view === 'network') return loadNetwork();
   if (view === 'hall') return loadReady();
   if (qTab === 'queue') return loadQueue();
+  if (qTab === 'stock') return loadStock();
 }
 
 // звук новых позиций (браузер разрешает звук после первого касания экрана)
@@ -848,8 +853,12 @@ function renderQueue() {
   q.innerHTML = `<div class="tabs" style="padding:10px 14px 0">
       <button class="tab ${qTab === 'queue' ? 'on' : ''}" data-qt="queue">Очередь${queue.length ? ' · ' + queue.length : ''}</button>
       ${canStop ? `<button class="tab ${qTab === 'stop' ? 'on' : ''}" data-qt="stop">Стоп-лист</button>` : ''}
+      <button class="tab ${qTab === 'stock' ? 'on' : ''}" data-qt="stock">Склад</button>
+      ${['admin', 'manager', 'owner'].includes(me.role) ? `<button class="tab ${qTab === 'recipes' ? 'on' : ''}" data-qt="recipes">Техкарты</button>` : ''}
     </div><div id="qBody"></div>`;
   if (qTab === 'stop') { renderStop(); return; }
+  if (qTab === 'stock') { stock.q = ''; loadStock(); return; }
+  if (qTab === 'recipes') { loadRecipes(); return; }
 
   const groups = new Map();
   for (const r of queue) {
@@ -1138,6 +1147,238 @@ $('#panel').addEventListener('click', e => {
   else if (a === 'rep') showReport(reportsCache[Number(b.dataset.i)].data);
   else if (a === 'xlsx') exportXlsx(b);
   else if (a === 'print') window.print();
+});
+
+// ---------- Склад и техкарты ----------
+let stock = {items: [], q: ''}, rc = null;
+const whOf = () => view === 'bar' ? 'bar' : 'kitchen';
+const MOVE_T = {receipt: 'Приход', writeoff: 'Списание', sale: 'Продажа', return: 'Возврат на склад', adjustment: 'Инвентаризация'};
+const nq = n => new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2}).format(Number(n) || 0);
+function fmtQty(q, unit) {
+  const n = Number(q) || 0, a = Math.abs(n);
+  if (unit === 'g') return a >= 1000 ? nq(n / 1000) + ' кг' : nq(n) + ' г';
+  if (unit === 'ml') return a >= 1000 ? nq(n / 1000) + ' л' : nq(n) + ' мл';
+  return nq(n) + ' шт';
+}
+const unitOpts = u => u === 'g' ? [['г', 1], ['кг', 1000]] : u === 'ml' ? [['мл', 1], ['л', 1000]] : [['шт', 1]];
+const unitSel = (id, u) => `<select id="${id}" class="amt" style="width:90px">${unitOpts(u).map(([n, m]) => `<option value="${m}">${n}</option>`).join('')}</select>`;
+const r3 = x => Math.round(x * 1000) / 1000;
+
+async function loadStock() {
+  const v = view;
+  const {data: rows, error} = await sb.from('stock_items').select('id,name,unit,quantity,min_stock,warehouse')
+    .eq('cafe_id', cafeId).eq('warehouse', whOf()).eq('is_active', true).order('name');
+  if (view !== v || qTab !== 'stock') return;
+  if (error) { toast('Не удалось загрузить склад: ' + error.message); return; }
+  stock.items = rows || []; renderStock();
+}
+function renderStock() {
+  const body = $('#qBody'); if (!body) return;
+  if (!$('#stkList')) {
+    body.innerHTML = `<div class="mv-tools" style="display:flex;gap:8px"><input id="stkQ" type="search" placeholder="Поиск продукта" value="${esc(stock.q)}">
+      <button class="mini go" data-s="newItem">+ Продукт</button></div><div id="stkList" style="margin-top:8px"></div>`;
+    $('#stkQ').oninput = e => { stock.q = e.target.value; renderStock(); };
+  }
+  const q = stock.q.trim().toLowerCase();
+  const list = stock.items.filter(i => !q || i.name.toLowerCase().includes(q));
+  $('#stkList').innerHTML = list.length ? list.map(i => {
+    const low = Number(i.quantity) <= Number(i.min_stock), neg = Number(i.quantity) < 0;
+    return `<div class="sl" data-s="item" data-id="${i.id}" style="cursor:pointer">
+      <div class="nm">${esc(i.name)}${low ? ' <span class="tag stop">мало</span>' : ''}</div>
+      <b style="${neg ? 'color:#ff9d8c' : ''}">${fmtQty(i.quantity, i.unit)}</b><span class="muted">›</span></div>`;
+  }).join('') : '<div class="empty">Продуктов нет. Добавьте первый кнопкой «+ Продукт»</div>';
+}
+
+function itemDialog(id) {
+  const it = stock.items.find(x => x.id === id); if (!it) return closePanel();
+  const canAdj = ['admin', 'manager', 'owner'].includes(me.role);
+  panel(esc(it.name), `
+    <div class="row"><span class="muted">Остаток</span><b>${fmtQty(it.quantity, it.unit)}</b></div>
+    <div class="row"><span class="muted">Минимум</span><span>${fmtQty(it.min_stock, it.unit)}</span></div>
+    <div class="pact"><button class="btn" data-s="recv" data-id="${id}">Приход</button>
+      <button class="btn ghost" data-s="out" data-id="${id}">Списание</button></div>
+    <div class="pact">${canAdj ? `<button class="btn ghost" data-s="adj" data-id="${id}">Инвентаризация</button>` : ''}
+      <button class="btn ghost" data-s="editItem" data-id="${id}">Изменить</button></div>
+    <h3>История</h3><div id="stkHist" class="muted">Загрузка…</div>`);
+  loadHist(id, it.unit);
+}
+async function loadHist(id, unit) {
+  const {data: rows, error} = await sb.from('stock_moves')
+    .select('type,delta,supplier,note,created_at,created_by').eq('stock_item_id', id)
+    .order('created_at', {ascending: false}).limit(20);
+  const box = $('#stkHist'); if (!box) return;
+  if (error) { box.textContent = error.message; return; }
+  box.innerHTML = (rows || []).length ? rows.map(r => {
+    const who = r.created_by && data.names[r.created_by] ? ' · ' + esc(data.names[r.created_by]) : '';
+    return `<div class="row"><span>${MOVE_T[r.type] ?? r.type}
+      <small class="muted">${dt(r.created_at)}${who}${r.note ? ' · ' + esc(r.note) : ''}${r.supplier ? ' · ' + esc(r.supplier) : ''}</small></span>
+      <b>${Number(r.delta) > 0 ? '+' : ''}${fmtQty(r.delta, unit)}</b></div>`;
+  }).join('') : '<p class="muted">Движений пока нет</p>';
+}
+
+function moveForm(kind, id) {
+  const it = stock.items.find(x => x.id === id); if (!it) return closePanel();
+  const titles = {recv: 'Приход', out: 'Списание', adj: 'Инвентаризация'};
+  panel(`${titles[kind]} · ${esc(it.name)}`, `
+    ${kind === 'adj' ? `<p class="muted">Сейчас на складе: ${fmtQty(it.quantity, it.unit)}. Введите фактический остаток.</p>` : ''}
+    <label class="fl">${kind === 'adj' ? 'Фактический остаток' : 'Количество'}
+      <div style="display:flex;gap:8px"><input id="mvQty" class="amt" type="number" inputmode="decimal" step="any" min="0" style="flex:1">${unitSel('mvUnit', it.unit)}</div></label>
+    ${kind === 'recv' ? `<label class="fl">Сумма закупки, ₸ (необязательно)<input id="mvCost" class="amt" type="number" inputmode="decimal" min="0"></label>
+      <label class="fl">Поставщик (необязательно)<input id="mvSup" class="amt" type="text" maxlength="60"></label>` : ''}
+    <label class="fl">${kind === 'out' ? 'Причина (обязательно)' : 'Примечание (необязательно)'}<input id="mvNote" class="amt" type="text" maxlength="100"></label>
+    <div class="pact"><button class="btn ghost" data-s="back" data-id="${id}">Назад</button>
+      <button class="btn" data-s="saveMove" data-kind="${kind}" data-id="${id}">Сохранить</button></div>`);
+}
+async function saveMove(btn) {
+  const {kind, id} = btn.dataset, it = stock.items.find(x => x.id === id); if (!it) return;
+  const raw = $('#mvQty').value.trim().replace(',', '.'), v = Number(raw);
+  if (raw === '' || !(v >= 0)) return toast('Введите количество');
+  const qty = r3(v * Number($('#mvUnit').value)), note = $('#mvNote').value.trim();
+  let row;
+  if (kind === 'adj') {
+    const delta = r3(qty - Number(it.quantity));
+    if (!delta) return toast('Остаток не изменился');
+    row = {stock_item_id: id, type: 'adjustment', delta, note: note || null};
+  } else {
+    if (!(qty > 0)) return toast('Количество должно быть больше нуля');
+    if (kind === 'out' && !note) return toast('Укажите причину списания');
+    row = {stock_item_id: id, type: kind === 'recv' ? 'receipt' : 'writeoff', delta: kind === 'recv' ? qty : -qty, note: note || null};
+    if (kind === 'recv') {
+      const c = $('#mvCost').value.trim(); if (c !== '') row.total_cost = Number(c);
+      const sp = $('#mvSup').value.trim(); if (sp) row.supplier = sp;
+    }
+  }
+  row.cafe_id = cafeId;
+  btn.disabled = true;
+  const {error} = await sb.from('stock_moves').insert(row);
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  toast('Сохранено'); await loadStock(); itemDialog(id);
+}
+
+function newItemDialog() {
+  panel('Новый продукт', `
+    <label class="fl">Название<input id="niName" class="amt" type="text" maxlength="60"></label>
+    <label class="fl">Единица учёта<select id="niUnit" class="amt"><option value="g">Граммы (кг)</option><option value="ml">Миллилитры (л)</option><option value="pcs">Штуки</option></select></label>
+    <label class="fl">Минимальный остаток (ниже будет пометка «мало»)
+      <div style="display:flex;gap:8px"><input id="niMin" class="amt" type="number" inputmode="decimal" min="0" step="any" value="0" style="flex:1"><span id="niUnitBox">${unitSel('niMinUnit', 'g')}</span></div></label>
+    <button class="btn" data-s="saveNew" style="margin-top:16px">Добавить</button>`);
+  $('#niUnit').onchange = e => { $('#niUnitBox').innerHTML = unitSel('niMinUnit', e.target.value); };
+}
+async function saveNew(btn) {
+  const name = $('#niName').value.trim(), unit = $('#niUnit').value;
+  if (!name) return toast('Введите название');
+  const min = r3(Math.max(0, Number($('#niMin').value) || 0) * Number($('#niMinUnit').value));
+  btn.disabled = true;
+  const {error} = await sb.from('stock_items').insert({cafe_id: cafeId, warehouse: whOf(), name, unit, min_stock: min});
+  if (error) { toast(error.code === '23505' ? 'Такой продукт уже есть' : error.message); btn.disabled = false; return; }
+  closePanel(); toast('Продукт добавлен. Теперь внесите приход'); await loadStock();
+}
+function editItemDialog(id) {
+  const it = stock.items.find(x => x.id === id); if (!it) return closePanel();
+  panel('Изменить · ' + esc(it.name), `
+    <label class="fl">Название<input id="eiName" class="amt" type="text" maxlength="60" value="${esc(it.name)}"></label>
+    <label class="fl">Минимальный остаток
+      <div style="display:flex;gap:8px"><input id="eiMin" class="amt" type="number" inputmode="decimal" min="0" step="any" value="${Number(it.min_stock)}" style="flex:1">
+      <span class="muted" style="align-self:center">${UNITS[it.unit]}</span></div></label>
+    <div class="pact"><button class="btn ghost" data-s="back" data-id="${id}">Назад</button>
+      <button class="btn" data-s="saveItem" data-id="${id}">Сохранить</button></div>
+    <button class="btn ghost" data-s="hideItem" data-id="${id}" style="margin-top:12px">Убрать из списка</button>`);
+}
+async function saveItem(btn) {
+  const id = btn.dataset.id, name = $('#eiName').value.trim();
+  if (!name) return toast('Введите название');
+  btn.disabled = true;
+  const {error} = await sb.from('stock_items').update({name, min_stock: Math.max(0, Number($('#eiMin').value) || 0)}).eq('id', id);
+  if (error) { toast(error.code === '23505' ? 'Такой продукт уже есть' : error.message); btn.disabled = false; return; }
+  await loadStock(); itemDialog(id);
+}
+async function hideItem(btn) {
+  if (!confirm('Убрать продукт из списка? История движений сохранится.')) return;
+  const {error} = await sb.from('stock_items').update({is_active: false}).eq('id', btn.dataset.id);
+  if (error) return toast(error.message);
+  closePanel(); await loadStock();
+}
+
+// ----- техкарты -----
+async function loadRecipes() {
+  const v = view;
+  const [d, r, st] = await Promise.all([loadMenuItems(),
+    sb.from('recipes').select('id,item_id,stock_item_id,quantity').eq('cafe_id', cafeId),
+    sb.from('stock_items').select('id,name,unit,warehouse').eq('cafe_id', cafeId).eq('is_active', true).order('name')]);
+  if (view !== v || qTab !== 'recipes') return;
+  const err = r.error || st.error;
+  if (!d || err) { if (err) toast(err.message); return; }
+  rc = {dishes: d, rec: r.data || [], st: st.data || []}; renderRecipes();
+}
+function renderRecipes() {
+  const body = $('#qBody'); if (!body || !rc) return;
+  const dishes = rc.dishes.filter(i => i.destination === whOf()).sort((a, b) => a.name.localeCompare(b.name));
+  body.innerHTML = `<p class="muted" style="padding:10px 14px 0;font-size:13px">Сколько продуктов уходит на одну порцию. Изменения действуют на новые заказы.</p>` +
+    (dishes.length ? dishes.map(i => {
+      const n = rc.rec.filter(x => x.item_id === i.id).length;
+      return `<div class="sl" data-s="recipe" data-id="${i.id}" style="cursor:pointer"><div class="nm">${esc(i.name)}</div>
+        ${n ? `<span class="muted">${n} ингр.</span>` : '<span class="tag stop">нет техкарты</span>'}<span class="muted">›</span></div>`;
+    }).join('') : '<div class="empty">Блюд нет</div>');
+}
+function recipeDialog(itemId) {
+  const dish = rc.dishes.find(x => x.id === itemId); if (!dish) return closePanel();
+  const rows = rc.rec.filter(x => x.item_id === itemId);
+  const opts = ['kitchen', 'bar'].map(w => {
+    const l = rc.st.filter(x => x.warehouse === w && !rows.some(r => r.stock_item_id === x.id));
+    return l.length ? `<optgroup label="${WH[w]}">${l.map(x => `<option value="${x.id}">${esc(x.name)} (${UNITS[x.unit]})</option>`).join('')}</optgroup>` : '';
+  }).join('');
+  panel(esc(dish.name), `<h3>Состав на 1 порцию</h3>
+    ${rows.length ? rows.map(r => {
+      const x = rc.st.find(y => y.id === r.stock_item_id);
+      return `<div class="sl"><div class="nm">${esc(x?.name ?? '?')}</div>
+        <input class="amt" style="width:90px;font-size:15px" type="number" inputmode="decimal" step="any" min="0" value="${Number(r.quantity)}" data-rq="${r.id}">
+        <span class="muted">${UNITS[x?.unit] ?? ''}</span>
+        <button class="mini go" data-s="rcSave" data-id="${r.id}" data-item="${itemId}">ОК</button>
+        <button class="mini off" data-s="rcDel" data-id="${r.id}" data-item="${itemId}">✕</button></div>`;
+    }).join('') : '<p class="muted">Техкарты нет: при продаже ничего не спишется.</p>'}
+    <h3>Добавить продукт</h3>
+    ${opts ? `<select id="rcSel" class="amt" style="font-size:15px">${opts}</select>
+      <div style="display:flex;gap:8px;margin-top:8px"><input id="rcQty" class="amt" type="number" inputmode="decimal" step="any" min="0" placeholder="Количество на порцию" style="flex:1">
+      <button class="btn" data-s="rcAdd" data-item="${itemId}" style="width:auto;padding:0 18px">Добавить</button></div>
+      <p class="muted" style="font-size:13px">Количество в граммах, миллилитрах или штуках, как у продукта.</p>`
+      : '<p class="muted">Все продукты уже добавлены или продуктов нет. Добавьте их на вкладке «Склад».</p>'}`);
+}
+async function reloadRecipes(itemId) {
+  const {data: r, error} = await sb.from('recipes').select('id,item_id,stock_item_id,quantity').eq('cafe_id', cafeId);
+  if (error) return toast(error.message);
+  rc.rec = r || []; renderRecipes(); recipeDialog(itemId);
+}
+async function rcAdd(btn) {
+  const itemId = btn.dataset.item, q = Number($('#rcQty').value);
+  if (!(q > 0)) return toast('Введите количество больше нуля');
+  btn.disabled = true;
+  const {error} = await sb.from('recipes').upsert({cafe_id: cafeId, item_id: itemId, stock_item_id: $('#rcSel').value, quantity: q},
+    {onConflict: 'cafe_id,item_id,stock_item_id'});
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  await reloadRecipes(itemId);
+}
+async function rcSave(btn) {
+  const q = Number(document.querySelector(`#panel [data-rq="${btn.dataset.id}"]`).value);
+  if (!(q > 0)) return toast('Количество должно быть больше нуля');
+  btn.disabled = true;
+  const {error} = await sb.from('recipes').update({quantity: q}).eq('id', btn.dataset.id);
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  toast('Сохранено'); await reloadRecipes(btn.dataset.item);
+}
+async function rcDel(btn) {
+  btn.disabled = true;
+  const {error} = await sb.from('recipes').delete().eq('id', btn.dataset.id);
+  if (error) { toast(error.message); btn.disabled = false; return; }
+  await reloadRecipes(btn.dataset.item);
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-s]'); if (!b) return;
+  const id = b.dataset.id;
+  ({newItem: newItemDialog, item: () => itemDialog(id), recv: () => moveForm('recv', id), out: () => moveForm('out', id),
+    adj: () => moveForm('adj', id), back: () => itemDialog(id), saveMove: () => saveMove(b), saveNew: () => saveNew(b),
+    editItem: () => editItemDialog(id), saveItem: () => saveItem(b), hideItem: () => hideItem(b),
+    recipe: () => recipeDialog(id), rcAdd: () => rcAdd(b), rcSave: () => rcSave(b), rcDel: () => rcDel(b)})[b.dataset.s]?.();
 });
 
 // ---------- Редактор схемы зала ----------
@@ -1499,7 +1740,7 @@ function subscribe() {
   const f = `cafe_id=eq.${cafeId}`;
   const refresh = () => { clearTimeout(debounce); debounce = setTimeout(refreshAll, 300); };
   channel = sb.channel('hall-' + cafeId);
-  ['tables', 'reservations', 'orders', 'order_items'].forEach(table =>
+  ['tables', 'reservations', 'orders', 'order_items', 'stock_items'].forEach(table =>
     channel.on('postgres_changes', {event: '*', schema: 'public', table, filter: f}, refresh));
   channel.on('postgres_changes', {event: '*', schema: 'public', table: 'cafe_menu_settings', filter: f}, () => { if (menu) refreshMenuItems(); if (view !== 'hall' && qTab === 'stop') renderStop(); });
   channel.subscribe();
