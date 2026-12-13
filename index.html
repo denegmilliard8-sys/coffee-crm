@@ -492,7 +492,7 @@ async function openTable(id) {
   let items = [], bill = null, pays = [];
   if (order) {
     const [i, b, pp] = await Promise.all([
-      sb.from('order_items').select('name,quantity,price,status,added_by_type')
+      sb.from('order_items').select('id,name,quantity,price,status,added_by_type')
         .eq('order_id', order.id).neq('status', 'cancelled').order('created_at'),
       sb.from('order_bills').select('subtotal,service_amount,total,paid,remaining')
         .eq('order_id', order.id).maybeSingle(),
@@ -520,7 +520,8 @@ async function openTable(id) {
           <div class="pm">${Object.entries(METHODS).map(([k, v]) =>
             `<button class="pmb ${payState.method === k ? 'on' : ''}" data-pm="${k}">${v}</button>`).join('')}</div>
           <input id="payAmt" class="amt" type="number" inputmode="decimal" min="1" step="1" value="${payState.amount ?? rem}">
-          <div class="pq"><button class="mini off" id="payAll">Вся сумма</button><button class="mini off" id="payHalf">Половина</button></div>
+          <div class="pq"><button class="mini off" id="payAll">Вся сумма</button><button class="mini off" id="payHalf">Половина</button><button class="mini off" id="payN">На N человек</button></div>
+          <p class="muted" style="font-size:12px;margin:6px 0 0">Раздельный счёт: отметьте блюда галочками выше, сумма (с сервисом) подставится сама. Или нажмите «На N человек».</p>
           <button class="btn" id="payBtn" style="margin-top:10px">Принять оплату</button>
           <button class="btn ghost" id="backOpen" style="margin-top:8px">Вернуть в заказ</button>`;
       }
@@ -541,10 +542,13 @@ async function openTable(id) {
     ${resList.length ? `<div class="sec">Брони</div>` + resList.map(r =>
       `<div class="row"><span>${hhmm(r.starts_at)}–${hhmm(r.ends_at)} · ${esc(r.guest_name)}</span>
         <span class="muted">${r.guests_count} гост.</span></div>`).join('') : ''}
-    ${order ? `<div class="sec">Заказ</div>` + (items.length ? items.map(i =>
-      `<div class="row item"><span>${i.quantity}× ${esc(i.name)}
+    ${order ? `<div class="sec">Заказ</div>` + (items.length ? items.map(i => {
+      const cancelable = order.status === 'open' && !pays.length && ['waiter', 'admin', 'manager', 'owner'].includes(me.role)
+        && (i.status === 'new' || ['admin', 'manager', 'owner'].includes(me.role));
+      const pick = order.status === 'awaiting_payment' && !!bill && Number(bill.remaining) > 0;
+      return `<div class="row item"><span>${pick ? `<input type="checkbox" data-pick="${i.price * i.quantity}" style="margin-right:8px">` : ''}${i.quantity}× ${esc(i.name)}
         <small>${ITEM_ST[i.status] ?? ''}${i.added_by_type === 'tablet' ? ' · планшет' : ''}</small></span>
-        <span>${money(i.price * i.quantity)}</span></div>`).join('') : '<p class="muted">Позиций пока нет</p>') : ''}
+        <span>${money(i.price * i.quantity)}${cancelable ? ` <button class="mini off" data-cx="${i.id}" data-nm="${esc(i.name)}" style="margin-left:6px" aria-label="Отменить позицию">✕</button>` : ''}</span></div>`; }).join('') : '<p class="muted">Позиций пока нет</p>') : ''}
     ${bill ? `<div class="tot sec" style="margin-top:12px"></div><div class="tot">
       <div class="row"><span class="muted">Блюда</span><span>${money(bill.subtotal)}</span></div>
       ${+bill.service_amount ? `<div class="row"><span class="muted">Сервис ${+order.service_percent}%</span><span>${money(bill.service_amount)}</span></div>` : ''}
@@ -570,6 +574,17 @@ async function openTable(id) {
     pa.oninput = () => { payState.amount = pa.value; };
     $('#payAll').onclick = () => { pa.value = rem; payState.amount = String(rem); };
     $('#payHalf').onclick = () => { pa.value = Math.ceil(rem / 2); payState.amount = pa.value; };
+    $('#payN').onclick = () => {
+      const n = Number(prompt('На сколько человек разделить остаток ' + money(rem) + '?', '2'));
+      if (!(n >= 2 && n <= 30) || n !== Math.floor(n)) return toast('Введите число от 2 до 30');
+      pa.value = Math.min(rem, Math.ceil(rem / n)); payState.amount = String(pa.value);
+      toast(`С каждого по ${money(pa.value)}`);
+    };
+    document.querySelectorAll('#sheet [data-pick]').forEach(cb => cb.onchange = () => {
+      const sum = [...document.querySelectorAll('#sheet [data-pick]:checked')].reduce((a, x) => a + Number(x.dataset.pick), 0);
+      if (!sum) return;
+      pa.value = Math.min(rem, Math.round(sum * (1 + Number(order.service_percent || 0) / 100))); payState.amount = String(pa.value);
+    });
     $('#payBtn').onclick = async e => {
       const amt = Number(pa.value);
       if (!(amt > 0)) return toast('Введите сумму');
@@ -584,6 +599,13 @@ async function openTable(id) {
       await loadHall();
     };
   }
+  document.querySelectorAll('#sheet [data-cx]').forEach(b => b.onclick = async () => {
+    if (!confirm('Отменить «' + b.dataset.nm + '»? Позиция исчезнет из заказа и со склада вернутся продукты.')) return;
+    b.disabled = true;
+    const {error} = await sb.from('order_items').update({status: 'cancelled'}).eq('id', b.dataset.cx);
+    if (error) { b.disabled = false; return toast(error.message); }
+    toast('Позиция отменена'); await loadHall();
+  });
   const ep = $('#editPct');
   if (ep) ep.onclick = async () => {
     const v = prompt('Сервисный сбор, % (0–100):', order.service_percent);
