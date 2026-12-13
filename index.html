@@ -1524,7 +1524,7 @@ async function cfgAction(b) {
 document.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) cfgAction(b); });
 
 async function callFn(body) {
-  const {data: d, error} = await sb.functions.invoke('manage-staff', {body});
+  const {data: d, error} = await sb.functions.invoke('super-worker', {body});
   if (error) {
     let msg = error.message;
     try { const j = await error.context?.json(); if (j?.error) msg = j.error; } catch (_) {}
