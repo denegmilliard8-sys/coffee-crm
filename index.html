@@ -968,17 +968,22 @@ function renderShiftBar() {
        <button class="mini off" data-sh="layout">Схема</button>
        <button class="mini off" data-sh="staff">Состав</button>
        <button class="mini off" data-sh="reports">Отчёты</button>
+       <button class="mini off" data-sh="menu">Меню</button>
+       <button class="mini off" data-sh="res">Брони</button>
+       <button class="mini off" data-sh="refund">Возврат</button>
        <button class="mini off" data-sh="settings">Настройки</button>
        <button class="mini on" data-sh="close">Закрыть смену</button>`
     : `<span class="sbl">Смена не открыта</span>
        <button class="mini off" data-sh="layout">Схема</button>
        <button class="mini off" data-sh="reports">Отчёты</button>
+       <button class="mini off" data-sh="menu">Меню</button>
+       <button class="mini off" data-sh="res">Брони</button>
        <button class="mini off" data-sh="settings">Настройки</button>
        <button class="mini go" data-sh="open">Открыть смену</button>`;
 }
 $('#shiftbar').addEventListener('click', e => {
   const b = e.target.closest('[data-sh]'); if (!b) return;
-  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog, layout: openEditor, settings: settingsDialog})[b.dataset.sh]();
+  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog, layout: openEditor, settings: settingsDialog, res: resDialog, refund: refundDialog, menu: menuMgr})[b.dataset.sh]();
 });
 
 function shiftOpenDialog() {
@@ -1526,6 +1531,213 @@ async function qrDialog() {
         <button class="mini go" data-c="qrCopy" data-id="${t.id}">Копировать ссылку</button>
         <button class="mini off" data-c="qrNew" data-id="${t.id}">Новый код</button></div></div>`).join('') || '<p class="muted">Столов нет</p>'}</div>`);
 }
+
+// ---------- Управление меню ----------
+let mm = {items: [], set: {}, q: ''};
+async function menuMgr() {
+  const [m, st] = await Promise.all([
+    sb.from('menu_items').select('id,cafe_id,name,description,image_url,portion,price,category,destination').eq('is_active', true).order('name'),
+    sb.from('cafe_menu_settings').select('item_id,is_enabled,custom_price,is_priority').eq('cafe_id', cafeId)]);
+  if (m.error || st.error) return toast('Не удалось загрузить меню: ' + (m.error || st.error).message);
+  mm.items = (m.data || []).filter(i => !i.cafe_id || i.cafe_id === cafeId);
+  mm.set = Object.fromEntries((st.data || []).map(x => [x.item_id, x]));
+  renderMenuMgr();
+}
+function renderMenuMgr() {
+  const q = mm.q.trim().toLowerCase();
+  const list = mm.items.filter(i => !q || i.name.toLowerCase().includes(q));
+  const groups = {};
+  list.forEach(i => (groups[i.category || 'Без категории'] ||= []).push(i));
+  const keep = $('#mmq') ? document.activeElement === $('#mmq') : false;
+  panel('Меню', `<div style="display:flex;gap:8px"><input id="mmq" type="search" placeholder="Поиск блюда" value="${esc(mm.q)}" style="flex:1;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:10px">
+    <button class="mini go" data-m="new">+ Блюдо</button></div>
+    ${Object.keys(groups).sort().map(c => `<h3>${esc(c)}</h3>${groups[c].map(i => {
+      const x = mm.set[i.id] || {}, price = x.custom_price ?? i.price;
+      return `<div class="sl" data-m="edit" data-id="${i.id}" style="cursor:pointer;${x.is_enabled === false ? 'opacity:.5' : ''}">
+        <div class="nm">${x.is_priority ? '★ ' : ''}${esc(i.name)} <span class="tag">${i.cafe_id ? 'своё' : 'общее'}</span>${x.is_enabled === false ? ' <span class="tag stop">выкл</span>' : ''}
+        <small class="muted" style="display:block">${i.destination === 'bar' ? 'Бар' : 'Кухня'}${i.portion ? ' · ' + esc(i.portion) : ''}</small></div>
+        <b>${money(price)}</b><span class="muted">›</span></div>`; }).join('')}`).join('') || '<p class="muted" style="margin-top:14px">Блюд нет. Добавьте первое кнопкой «+ Блюдо»</p>'}`);
+  const inp = $('#mmq'); inp.oninput = e => { mm.q = e.target.value; renderMenuMgr(); const n = $('#mmq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  if (keep) inp.focus();
+}
+function dishForm(id) {
+  const it = id ? mm.items.find(x => x.id === id) : null;
+  const owner = me.role === 'owner';
+  const shared = it && !it.cafe_id, canBase = !shared || owner;
+  const x = (it && mm.set[it.id]) || {};
+  const cats = [...new Set(mm.items.map(i => i.category).filter(Boolean))];
+  const dis = canBase ? '' : 'disabled';
+  panel(it ? esc(it.name) : 'Новое блюдо', `
+    ${!canBase ? '<p class="muted" style="font-size:13px">Общее блюдо сети. Название и состав меняет владелец, а цену и доступность в вашей кофейне можно настроить ниже.</p>' : ''}
+    <label class="fl">Название<input id="dfN" class="amt" ${dis} type="text" maxlength="80" value="${esc(it?.name ?? '')}"></label>
+    <label class="fl">Категория<input id="dfC" class="amt" ${dis} list="dfCats" type="text" maxlength="40" value="${esc(it?.category ?? '')}" placeholder="Например: Горячее, Кофе"></label>
+    <datalist id="dfCats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <label class="fl">Описание<input id="dfD" class="amt" ${dis} type="text" maxlength="200" value="${esc(it?.description ?? '')}"></label>
+    <label class="fl">Порция (350 г, 300 мл)<input id="dfP" class="amt" ${dis} type="text" maxlength="30" value="${esc(it?.portion ?? '')}"></label>
+    <label class="fl">Цена, ₸${shared ? ' (базовая для сети)' : ''}<input id="dfPr" class="amt" ${dis} type="number" inputmode="decimal" min="0" step="any" value="${it ? +it.price : ''}"></label>
+    <label class="fl">Готовится на<select id="dfDest" class="amt" ${dis}><option value="kitchen" ${it?.destination !== 'bar' ? 'selected' : ''}>Кухне</option><option value="bar" ${it?.destination === 'bar' ? 'selected' : ''}>Баре</option></select></label>
+    <label class="fl">Ссылка на фото (необязательно)<input id="dfI" class="amt" ${dis} type="url" maxlength="500" value="${esc(it?.image_url ?? '')}" placeholder="https://..."></label>
+    ${!it && owner ? `<label class="fl">Для кого<select id="dfScope" class="amt"><option value="shared">Общее для всей сети</option><option value="own">Только для этой кофейни</option></select></label>` : ''}
+    ${it ? `<h3>В этой кофейне</h3>
+      <label class="sl"><input type="checkbox" id="dfOn" ${x.is_enabled === false ? '' : 'checked'}><span class="nm">Подаётся</span></label>
+      <label class="sl"><input type="checkbox" id="dfPri" ${x.is_priority ? 'checked' : ''}><span class="nm">★ Приоритет (показывать сверху)</span></label>
+      <label class="fl">Своя цена, ₸ (пусто = как в сети)<input id="dfCp" class="amt" type="number" inputmode="decimal" min="0" step="any" value="${x.custom_price != null ? +x.custom_price : ''}"></label>` : ''}
+    <div class="pact"><button class="btn ghost" data-m="back">Назад</button><button class="btn" data-m="save" ${it ? `data-id="${it.id}"` : ''}>Сохранить</button></div>
+    ${it && canBase ? `<button class="btn ghost" data-m="del" data-id="${it.id}" style="margin-top:12px">Убрать из меню</button>` : ''}`);
+}
+async function dishSave(btn) {
+  const id = btn.dataset.id, it = id ? mm.items.find(x => x.id === id) : null;
+  const canBase = !it || it.cafe_id || me.role === 'owner';
+  btn.disabled = true;
+  try {
+    let itemId = id;
+    if (canBase) {
+      const name = $('#dfN').value.trim(), price = Number($('#dfPr').value);
+      if (!name) throw new Error('Введите название');
+      if ($('#dfPr').value === '' || !(price >= 0)) throw new Error('Укажите цену');
+      const img = $('#dfI').value.trim();
+      if (img && !/^https?:\/\//i.test(img)) throw new Error('Ссылка на фото должна начинаться с https://');
+      const row = {name, category: $('#dfC').value.trim() || null, description: $('#dfD').value.trim() || null,
+        portion: $('#dfP').value.trim() || null, price, destination: $('#dfDest').value, image_url: img || null};
+      if (it) { const {error} = await sb.from('menu_items').update(row).eq('id', id); if (error) throw error; }
+      else {
+        row.cafe_id = ($('#dfScope')?.value === 'shared') ? null : cafeId;
+        const {data: ins, error} = await sb.from('menu_items').insert(row).select('id').single(); if (error) throw error;
+        itemId = ins.id;
+      }
+    }
+    if (it) {
+      const cp = $('#dfCp').value.trim();
+      if (cp !== '' && !(Number(cp) >= 0)) throw new Error('Своя цена указана неверно');
+      const {error} = await sb.from('cafe_menu_settings').upsert({cafe_id: cafeId, item_id: itemId, is_enabled: $('#dfOn').checked,
+        is_priority: $('#dfPri').checked, custom_price: cp === '' ? null : Number(cp)}, {onConflict: 'cafe_id,item_id'});
+      if (error) throw error;
+    }
+    toast('Сохранено'); await menuMgr();
+  } catch (e) { toast(e.message); btn.disabled = false; }
+}
+async function dishDel(btn) {
+  if (!confirm('Убрать блюдо из меню? Старые заказы и отчёты сохранятся.')) return;
+  const {error} = await sb.from('menu_items').update({is_active: false}).eq('id', btn.dataset.id);
+  if (error) return toast(error.message);
+  toast('Блюдо убрано'); await menuMgr();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  ({new: () => dishForm(null), edit: () => dishForm(b.dataset.id), back: renderMenuMgr, save: () => dishSave(b), del: () => dishDel(b)})[b.dataset.m]?.();
+});
+
+// ---------- Брони ----------
+const RES_ST = {active: 'Ждём', seated: 'Пришли', cancelled: 'Отменена', no_show: 'Не пришли'};
+const pad2 = n => String(n).padStart(2, '0');
+const toLocalInput = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const tblNum = id => data.tables.find(t => t.id === id)?.number ?? '?';
+const dayLbl = iso => { const d = new Date(iso), n = new Date(), tm = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1);
+  const k = x => x.toDateString();
+  return k(d) === k(n) ? 'Сегодня' : k(d) === k(tm) ? 'Завтра' : d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit', weekday: 'short'}); };
+
+async function resDialog() {
+  const {data: rows, error} = await sb.from('reservations')
+    .select('id,table_id,guest_name,guest_phone,guests_count,starts_at,ends_at,note,status')
+    .eq('cafe_id', cafeId).eq('status', 'active').gte('ends_at', new Date().toISOString()).order('starts_at').limit(100);
+  if (error) return toast('Не удалось загрузить брони: ' + error.message);
+  const list = rows || [];
+  panel('Брони', `<button class="btn" data-r="new">+ Новая бронь</button>
+    ${list.length ? list.map(r => `<div class="sl" style="align-items:flex-start"><div class="nm">
+        <b>Стол ${esc(tblNum(r.table_id))}</b> · ${dayLbl(r.starts_at)} ${hhmm(r.starts_at)}–${hhmm(r.ends_at)}
+        <small class="muted" style="display:block">${esc(r.guest_name)}${r.guest_phone ? ' · ' + esc(r.guest_phone) : ''} · ${r.guests_count} чел.${r.note ? ' · ' + esc(r.note) : ''}</small></div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="mini go" data-r="st" data-st="seated" data-id="${r.id}">Пришли</button>
+          <button class="mini off" data-r="st" data-st="no_show" data-id="${r.id}">Не пришли</button>
+          <button class="mini off" data-r="st" data-st="cancelled" data-id="${r.id}">Отмена</button></div></div>`).join('')
+      : '<p class="muted" style="margin-top:14px">Активных броней нет</p>'}`);
+}
+function resForm() {
+  const n = new Date(); n.setMinutes(Math.ceil(n.getMinutes() / 30) * 30, 0, 0);
+  const tbs = [...data.tables].sort((a, b) => String(a.number).localeCompare(String(b.number), 'ru', {numeric: true}));
+  panel('Новая бронь', `
+    <label class="fl">Стол<select id="rsT" class="amt">${tbs.map(t => `<option value="${t.id}">№ ${esc(t.number)} · ${t.seats} мест</option>`).join('')}</select></label>
+    <label class="fl">Имя гостя<input id="rsN" class="amt" type="text" maxlength="60"></label>
+    <label class="fl">Телефон (необязательно)<input id="rsP" class="amt" type="tel" maxlength="30"></label>
+    <label class="fl">Сколько человек<input id="rsG" class="amt" type="number" inputmode="numeric" min="1" max="50" value="2"></label>
+    <label class="fl">Когда<input id="rsS" class="amt" type="datetime-local" value="${toLocalInput(n)}"></label>
+    <label class="fl">На сколько<select id="rsD" class="amt"><option value="60">1 час</option><option value="90">1,5 часа</option><option value="120" selected>2 часа</option><option value="180">3 часа</option><option value="240">4 часа</option></select></label>
+    <label class="fl">Примечание (необязательно)<input id="rsC" class="amt" type="text" maxlength="100"></label>
+    <div class="pact"><button class="btn ghost" data-r="back">Назад</button><button class="btn" data-r="save">Забронировать</button></div>`);
+}
+async function resSave(btn) {
+  const name = $('#rsN').value.trim(), start = new Date($('#rsS').value), g = Number($('#rsG').value);
+  if (!name) return toast('Введите имя гостя');
+  if (isNaN(start)) return toast('Укажите дату и время');
+  if (!(g >= 1)) return toast('Укажите количество гостей');
+  const end = new Date(start.getTime() + Number($('#rsD').value) * 60000);
+  if (end < new Date()) return toast('Это время уже прошло');
+  btn.disabled = true;
+  const {error} = await sb.from('reservations').insert({cafe_id: cafeId, table_id: $('#rsT').value, guest_name: name,
+    guest_phone: $('#rsP').value.trim() || null, guests_count: g, starts_at: start.toISOString(), ends_at: end.toISOString(),
+    note: $('#rsC').value.trim() || null});
+  if (error) { btn.disabled = false; return toast(error.code === '23P01' ? 'На это время стол уже забронирован' : error.message); }
+  toast('Бронь создана'); await refreshAll?.(); resDialog();
+}
+async function resStatus(btn) {
+  const st = btn.dataset.st;
+  if (st !== 'seated' && !confirm(st === 'cancelled' ? 'Отменить бронь?' : 'Отметить, что гости не пришли?')) return;
+  btn.disabled = true;
+  const {error} = await sb.from('reservations').update({status: st}).eq('id', btn.dataset.id);
+  if (error) { btn.disabled = false; return toast(error.message); }
+  await refreshAll?.(); resDialog();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-r]'); if (!b) return;
+  ({new: resForm, back: resDialog, save: () => resSave(b), st: () => resStatus(b)})[b.dataset.r]?.();
+});
+
+// ---------- Возвраты ----------
+let rfd = null;
+async function refundDialog() {
+  if (!data.shift) return toast('Смена не открыта');
+  const {data: pays, error} = await sb.from('payments').select('id,order_id,method,amount,created_at')
+    .eq('cafe_id', cafeId).gte('created_at', data.shift.opened_at).order('created_at', {ascending: false});
+  if (error) return toast(error.message);
+  const ids = (pays || []).map(x => x.id);
+  const [rf, od] = ids.length ? await Promise.all([
+    sb.from('refunds').select('payment_id,amount').in('payment_id', ids),
+    sb.from('orders').select('id,table_id').in('id', [...new Set(pays.map(x => x.order_id))])]) : [{data: []}, {data: []}];
+  if (rf.error || od.error) return toast((rf.error || od.error).message);
+  const refunded = {}; (rf.data || []).forEach(x => refunded[x.payment_id] = (refunded[x.payment_id] || 0) + Number(x.amount));
+  const tOf = Object.fromEntries((od.data || []).map(o => [o.id, o.table_id]));
+  rfd = (pays || []).map(x => ({...x, amount: Number(x.amount), ref: refunded[x.id] || 0, table: tblNum(tOf[x.order_id])}));
+  panel('Возврат', rfd.length ? `<p class="muted" style="font-size:13px">Оплаты текущей смены. Выберите оплату, из которой возвращаете деньги.</p>` + rfd.map((x, i) => `
+    <div class="sl" data-f="pick" data-i="${i}" style="cursor:pointer"><div class="nm">Стол ${esc(x.table)} · ${METHODS[x.method]}
+      <small class="muted" style="display:block">${hhmm(x.created_at)}${x.ref ? ' · возвращено ' + money(x.ref) : ''}</small></div>
+      <b>${money(x.amount)}</b><span class="muted">›</span></div>`).join('')
+    : '<p class="muted">В этой смене оплат пока нет</p>');
+}
+function refundForm(i) {
+  const x = rfd[i], left = x.amount - x.ref;
+  if (left <= 0) return toast('Эта оплата уже возвращена полностью');
+  panel(`Возврат · стол ${esc(x.table)}`, `
+    <div class="row"><span class="muted">Оплата</span><span>${METHODS[x.method]} · ${money(x.amount)}</span></div>
+    <div class="row"><span class="muted">Можно вернуть</span><b>${money(left)}</b></div>
+    <label class="fl">Сумма возврата, ₸<input id="rfA" class="amt" type="number" inputmode="decimal" min="1" max="${left}" step="any" value="${left}"></label>
+    <label class="fl">Причина (обязательно)<input id="rfR" class="amt" type="text" maxlength="120" placeholder="Например: блюдо не понравилось"></label>
+    <p class="muted" style="font-size:13px">Деньги вернуть тем же способом: ${METHODS[x.method]}. Возврат попадёт в отчёт смены.</p>
+    <div class="pact"><button class="btn ghost" data-f="back">Назад</button><button class="btn" data-f="save" data-i="${i}" style="background:var(--occupied)">Вернуть деньги</button></div>`);
+}
+async function refundSave(btn) {
+  const x = rfd[btn.dataset.i], v = Number($('#rfA').value), reason = $('#rfR').value.trim();
+  if (!(v > 0) || v > x.amount - x.ref + 0.001) return toast('Сумма от 1 до ' + money(x.amount - x.ref));
+  if (!reason) return toast('Укажите причину возврата');
+  if (!confirm(`Вернуть ${money(v)} (${METHODS[x.method]})?`)) return;
+  btn.disabled = true;
+  const {error} = await sb.from('refunds').insert({cafe_id: cafeId, order_id: x.order_id, payment_id: x.id, method: x.method, amount: v, reason});
+  if (error) { btn.disabled = false; return toast(error.message); }
+  toast('Возврат оформлен'); refundDialog();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  ({pick: () => refundForm(Number(b.dataset.i)), back: refundDialog, save: () => refundSave(b)})[b.dataset.f]?.();
+});
 
 // ---------- Редактор схемы зала ----------
 const ED_W = 1000, ED_H = 700, GRID = 10;
