@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16161a">
+<title>Меню</title>
+<style>
+:root{--bg:#16161a;--card:#232329;--line:#34343c;--text:#f2f2f5;--muted:#9a9aa6;--accent:#4c8dff;--ok:#2e9e5b;--warn:#d9a62e}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+.hidden{display:none!important}
+.muted{color:var(--muted)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;padding-top:calc(12px + env(safe-area-inset-top))}
+header h1{margin:0;font-size:19px}
+header .sub{font-size:14px;color:var(--muted)}
+.tabs{display:flex;gap:8px;padding:10px 16px 0;overflow-x:auto}
+.tab{flex:none;padding:8px 14px;border:1px solid var(--line);background:transparent;border-radius:99px;font-size:15px}
+.tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.list{padding:12px 16px}
+.item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.item.stop{opacity:.5}
+.item img{width:84px;height:84px;object-fit:cover;border-radius:10px;flex:none;background:var(--bg)}
+.item .in{flex:1;min-width:0;display:flex;flex-direction:column}
+.item .nm{font-weight:600}
+.item .ds{font-size:13px;color:var(--muted);margin-top:2px}
+.item .bt{display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:8px}
+.price{font-weight:700}
+.star{color:var(--warn)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.step{display:flex;align-items:center;gap:10px}
+.step button{width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--bg);font-size:20px;line-height:1}
+.step .add{width:auto;border-radius:99px;padding:0 16px;background:var(--accent);border-color:var(--accent);color:#fff;font-size:15px}
+.step b{min-width:20px;text-align:center}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;padding-bottom:calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.btn{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:600;font-size:16px}
+.btn:disabled{opacity:.6}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+.sheet{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;padding:0 16px calc(24px + env(safe-area-inset-bottom))}
+.sheet .hd{display:flex;align-items:center;justify-content:space-between;padding:14px 0;position:sticky;top:0;background:var(--bg)}
+.sheet h2{margin:0;font-size:19px}
+.x{background:none;border:0;font-size:28px;color:var(--muted)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.row small{display:block;color:var(--muted)}
+.tot{font-size:18px;font-weight:700}
+.msg{margin:12px 0;padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.msg.warn{border-color:var(--warn)}
+.err{color:#ff8a7a;min-height:1.3em;margin:10px 0 0}
+.center{min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.st{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.st.ready{color:#6fe3a0;border-color:var(--ok)}
+.st.preparing{color:var(--warn);border-color:var(--warn)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(100px + env(safe-area-inset-bottom));background:#000c;border:1px solid var(--line);padding:10px 16px;border-radius:12px;z-index:50;max-width:90%}
+</style>
+</head>
+<body>
+<div id="fatal" class="center hidden"><h2>Не удалось открыть меню</h2><p class="muted" id="fatalMsg"></p></div>
+<div id="app" class="hidden">
+  <header><h1 id="hTitle">Меню</h1><div class="sub" id="hSub"></div></header>
+  <div class="tabs" id="tabs"></div>
+  <div class="list" id="list"></div>
+  <div class="bar" id="bar"></div>
+</div>
+<div class="sheet hidden" id="sheet"></div>
+<div id="toast" class="hidden"></div>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+const SUPABASE_URL = 'https://gjqmkeqswudfcorkjlzr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_PYOVZZoAizTUXMcQSsW98A_-dhKjAYF';
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const money = n => new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 0}).format(Math.round(Number(n) || 0)) + ' ₸';
+const token = new URLSearchParams(location.search).get('t');
+const ST = {new: 'Принято', preparing: 'Готовится', ready: 'Готово', served: 'Подано'};
+
+let menu = null, order = null, cart = {}, cat = 'Все', guests = 2, sending = false, sheet = null, timer = null;
+
+function toast(m) {
+  const t = $('#toast'); t.textContent = m; t.classList.remove('hidden');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+const fail = m => { $('#app').classList.add('hidden'); $('#sheet').classList.add('hidden'); $('#fatal').classList.remove('hidden'); $('#fatalMsg').textContent = m; };
+const clean = e => String(e?.message ?? e).replace(/^.*?(?=[А-Яа-я])/, '') || 'Ошибка. Попробуйте ещё раз';
+
+async function init() {
+  if (!token) return fail('Отсканируйте QR-код на вашем столе.');
+  const [m, o] = await Promise.all([sb.rpc('tablet_menu', {p_token: token}), sb.rpc('tablet_order', {p_token: token})]);
+  if (m.error || !m.data) return fail('Этот QR-код не действует. Позовите официанта.');
+  menu = m.data; order = o.data?.order ?? null;
+  $('#app').classList.remove('hidden');
+  $('#hTitle').textContent = menu.cafe || 'Меню';
+  $('#hSub').textContent = 'Стол ' + menu.table;
+  render();
+  timer = setInterval(refreshOrder, 10000);
+}
+async function refreshOrder() {
+  if (document.hidden || sending) return;
+  const {data, error} = await sb.rpc('tablet_order', {p_token: token});
+  if (error) return;
+  order = data?.order ?? null; renderBar(); if (sheet === 'order') renderOrder();
+}
+
+const cats = () => ['Все', ...new Set(menu.items.map(i => i.category).filter(Boolean))];
+const cartCount = () => Object.values(cart).reduce((a, b) => a + b, 0);
+const cartSum = () => menu.items.reduce((s, i) => s + (cart[i.id] || 0) * Number(i.price), 0);
+
+function render() { renderTabs(); renderList(); renderBar(); }
+function renderTabs() {
+  $('#tabs').innerHTML = cats().map(c => `<button class="tab ${c === cat ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
+}
+function renderList() {
+  const items = menu.items.filter(i => cat === 'Все' || i.category === cat);
+  $('#list').innerHTML = items.length ? items.map(i => {
+    const q = cart[i.id] || 0;
+    return `<div class="item ${i.is_stopped ? 'stop' : ''}">
+      ${i.image_url ? `<img src="${esc(i.image_url)}" alt="" loading="lazy">` : ''}
+      <div class="in"><div class="nm">${i.is_priority ? '<span class="star">★</span> ' : ''}${esc(i.name)}</div>
+        ${i.description ? `<div class="ds">${esc(i.description)}</div>` : ''}
+        ${i.portion ? `<div class="ds">${esc(i.portion)}</div>` : ''}
+        <div class="bt"><span class="price">${money(i.price)}</span>
+          ${i.is_stopped ? '<span class="tag">Нет в наличии</span>'
+            : q ? `<span class="step"><button data-d="-1" data-id="${i.id}">−</button><b>${q}</b><button data-d="1" data-id="${i.id}">+</button></span>`
+                : `<span class="step"><button class="add" data-d="1" data-id="${i.id}">Добавить</button></span>`}</div></div></div>`;
+  }).join('') : '<p class="muted">Пусто</p>';
+}
+function renderBar() {
+  const n = cartCount();
+  const b = [];
+  if (n) b.push(`<button class="btn" data-a="cart">Корзина · ${n} · ${money(cartSum())}</button>`);
+  if (order) b.push(`<button class="btn ghost" data-a="order" style="${n ? 'margin-top:8px' : ''}">Мой заказ · ${money(order.total)}</button>`);
+  $('#bar').innerHTML = b.join('');
+  $('#bar').classList.toggle('hidden', !b.length);
+}
+
+function openSheet(name) { sheet = name; $('#sheet').classList.remove('hidden'); name === 'cart' ? renderCart() : renderOrder(); window.scrollTo(0, 0); }
+function closeSheet() { sheet = null; $('#sheet').classList.add('hidden'); $('#sheet').innerHTML = ''; }
+
+function renderCart() {
+  const rows = menu.items.filter(i => cart[i.id]);
+  if (!rows.length) return closeSheet();
+  const sum = cartSum(), svc = Number(menu.service_percent) || 0;
+  $('#sheet').innerHTML = `<div class="hd"><h2>Ваш выбор</h2><button class="x" data-a="close" aria-label="Закрыть">×</button></div>
+    ${rows.map(i => `<div class="row"><div>${esc(i.name)}<small>${money(i.price)}</small></div>
+      <span class="step"><button data-d="-1" data-id="${i.id}">−</button><b>${cart[i.id]}</b><button data-d="1" data-id="${i.id}">+</button></span></div>`).join('')}
+    <div class="row"><span class="muted">Сумма блюд</span><span>${money(sum)}</span></div>
+    ${svc ? `<div class="row"><span class="muted">Сервис ${svc}%</span><span>${money(sum * svc / 100)}</span></div>` : ''}
+    <div class="row tot"><span>Итого</span><span>${money(sum * (1 + svc / 100))}</span></div>
+    ${order ? '' : `<div class="row"><span>Сколько вас за столом</span><span class="step"><button data-g="-1">−</button><b>${guests}</b><button data-g="1">+</button></span></div>`}
+    <p class="muted" style="font-size:14px">Заказ уйдёт на кухню и бар. Оплата — у официанта.</p>
+    <div class="err" id="sendErr"></div>
+    <button class="btn" data-a="send" ${sending ? 'disabled' : ''}>${sending ? 'Отправляем…' : 'Отправить заказ'}</button>`;
+}
+function renderOrder() {
+  if (!order) { $('#sheet').innerHTML = `<div class="hd"><h2>Мой заказ</h2><button class="x" data-a="close">×</button></div><p class="muted">Заказов пока нет.</p>`; return; }
+  const pay = order.status === 'awaiting_payment';
+  $('#sheet').innerHTML = `<div class="hd"><h2>Мой заказ</h2><button class="x" data-a="close" aria-label="Закрыть">×</button></div>
+    <div class="msg ${pay ? 'warn' : ''}">${pay ? 'Счёт запрошен. Официант сейчас подойдёт.'
+      : order.waiter ? 'Вас обслуживает ' + esc(order.waiter) : 'Официант скоро подойдёт к вашему столу.'}</div>
+    ${order.items.map(i => `<div class="row"><div>${esc(i.name)} × ${i.qty}<small>${money(i.price * i.qty)}</small></div>
+      <span class="st ${i.status}">${ST[i.status] ?? i.status}</span></div>`).join('')}
+    <div class="row"><span class="muted">Сумма блюд</span><span>${money(order.subtotal)}</span></div>
+    ${Number(order.service_percent) ? `<div class="row"><span class="muted">Сервис ${+order.service_percent}%</span><span>${money(order.total - order.subtotal)}</span></div>` : ''}
+    <div class="row tot"><span>Итого</span><span>${money(order.total)}</span></div>
+    <button class="btn ghost" data-a="close" style="margin-top:16px">${pay ? 'Закрыть' : 'Добавить ещё'}</button>`;
+}
+
+async function send() {
+  if (sending) return;
+  const items = Object.entries(cart).filter(([, q]) => q > 0).map(([item_id, qty]) => ({item_id, qty}));
+  if (!items.length) return;
+  sending = true; renderCart();
+  const {data, error} = await sb.rpc('tablet_place_order', {p_token: token, p_items: items, p_guests: order ? null : guests});
+  sending = false;
+  if (error) {
+    const m = clean(error);
+    renderCart(); const e = $('#sendErr'); if (e) e.textContent = m;
+    if (/стопе|недоступно/.test(m)) refreshMenu();
+    return;
+  }
+  cart = {}; order = data?.order ?? null; renderTabs(); renderList(); renderBar();
+  openSheet('order'); toast('Заказ отправлен');
+}
+async function refreshMenu() {
+  const {data} = await sb.rpc('tablet_menu', {p_token: token});
+  if (data) { menu = data; for (const id of Object.keys(cart)) if (menu.items.find(i => i.id === id)?.is_stopped) delete cart[id]; renderList(); renderBar(); }
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.cat) { cat = t.dataset.cat; renderTabs(); renderList(); return; }
+  if (t.dataset.d) {
+    const id = t.dataset.id, q = Math.max(0, Math.min(20, (cart[id] || 0) + Number(t.dataset.d)));
+    q ? cart[id] = q : delete cart[id];
+    renderList(); renderBar(); if (sheet === 'cart') renderCart(); return;
+  }
+  if (t.dataset.g) { guests = Math.max(1, Math.min(30, guests + Number(t.dataset.g))); renderCart(); return; }
+  ({cart: () => openSheet('cart'), order: () => openSheet('order'), close: closeSheet, send})[t.dataset.a]?.();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOrder(); });
+init();
+</script>
+</body>
+</html>

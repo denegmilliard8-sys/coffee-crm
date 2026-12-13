@@ -176,6 +176,13 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
   html,body,#panel,#panel *{background:#fff !important;color:#000 !important;border-color:#999 !important}
 }
 
+/* QR столов */
+.qrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:12px}
+.qrcard{border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center;break-inside:avoid;background:#fff;color:#000}
+.qrn{font-weight:700;font-size:18px;color:#000}
+.qrsvg{margin:8px auto;max-width:150px}.qrsvg svg{width:100%;height:auto;display:block}
+.qrh{font-size:12px;color:#333;margin-bottom:8px}
+
 /* Типы элементов плана */
 .el.wardrobe rect{fill:#4a3f5a}
 .el.toilet rect{fill:#3d5560}
@@ -1416,6 +1423,9 @@ function renderSettings() {
       ${payInputs(w.id, r, [def ? +def.base_per_shift : 'оклад', def ? +def.percent : '%'])}
       <button class="mini go" data-c="pay" data-id="${w.id}">ОК</button>
       ${r ? `<button class="mini off" data-c="payReset" data-id="${w.id}" title="Вернуть общие значения">↺</button>` : ''}</div>`; }).join('')}
+    <h3>Планшет гостя</h3>
+    <p class="muted" style="font-size:13px">Гость сканирует QR на столе и заказывает сам, без регистрации.</p>
+    <button class="btn ghost" data-c="qr">QR-коды столов</button>
     <h3>Сотрудники</h3>
     ${cfg.staff.length ? cfg.staff.map(u => `<div class="sl"><div class="nm">${esc(u.full_name)}${u.is_active ? '' : ' <span class="tag stop">отключён</span>'}
       <small class="muted" style="display:block">${ROLES[u.role] ?? u.role}</small></div>
@@ -1460,6 +1470,18 @@ async function cfgAction(b) {
     const {error} = await sb.from('profiles').update({is_active: !u.is_active}).eq('id', id);
     b.disabled = false; if (error) return toast(error.message);
     u.is_active = !u.is_active; renderSettings(); toast(u.is_active ? 'Включён' : 'Отключён');
+  } else if (a === 'qr') {
+    return qrDialog();
+  } else if (a === 'qrBack') {
+    return settingsDialog();
+  } else if (a === 'qrPrint') {
+    return window.print();
+  } else if (a === 'qrNew') {
+    const t = qrTables.find(x => x.id === id); if (!t) return;
+    if (!confirm(`Выпустить новый QR для стола ${t.number}? Старый QR перестанет работать, его нужно будет заменить на столе.`)) return;
+    const {error} = await sb.rpc('regenerate_tablet_token', {p_table: id});
+    if (error) return toast(error.message);
+    toast('Новый QR выпущен'); return qrDialog();
   } else if (a === 'cafe') {
     const name = $('#cfName').value.trim(); if (!name) return toast('Введите название');
     b.disabled = true;
@@ -1470,6 +1492,33 @@ async function cfgAction(b) {
   }
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) cfgAction(b); });
+
+let qrTables = [], qrP = null;
+function loadQr() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  return qrP ||= new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+    sc.onload = () => res(window.qrcode);
+    sc.onerror = () => { qrP = null; rej(new Error('Не удалось загрузить библиотеку QR. Проверьте интернет')); };
+    document.head.appendChild(sc);
+  });
+}
+async function qrDialog() {
+  let qr;
+  try { qr = await loadQr(); } catch (e) { return toast(e.message); }
+  const {data: rows, error} = await sb.from('tables').select('id,number,tablet_token').eq('cafe_id', cafeId).order('number');
+  if (error) return toast(error.message);
+  qrTables = rows || [];
+  const base = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '') + 'table.html?t=';
+  const cafeName = esc(cafes.find(c => c.id === cafeId)?.name ?? '');
+  const svg = tok => { const q = qr(0, 'M'); q.addData(base + tok); q.make(); return q.createSvgTag({cellSize: 4, margin: 2, scalable: true}); };
+  panel('QR-коды столов', `<div class="no-print"><p class="muted" style="font-size:13px">Распечатайте и поставьте на столы. Ссылка ведёт на меню этого стола.</p>
+    <div class="pact"><button class="btn ghost" data-c="qrBack">Назад</button><button class="btn" data-c="qrPrint">Печать / PDF</button></div></div>
+    <div class="qrgrid">${qrTables.filter(t => t.tablet_token).map(t => `<div class="qrcard"><div class="qrn">Стол ${esc(t.number)}</div>
+      <div class="qrsvg">${svg(t.tablet_token)}</div><div class="qrh">${cafeName}<br>Наведите камеру и закажите</div>
+      <button class="mini off no-print" data-c="qrNew" data-id="${t.id}">Новый код</button></div>`).join('') || '<p class="muted">Столов нет</p>'}</div>`);
+}
 
 // ---------- Редактор схемы зала ----------
 const ED_W = 1000, ED_H = 700, GRID = 10;
