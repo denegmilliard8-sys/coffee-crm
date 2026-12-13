@@ -1476,6 +1476,11 @@ async function cfgAction(b) {
     return settingsDialog();
   } else if (a === 'qrPrint') {
     return window.print();
+  } else if (a === 'qrCopy') {
+    const t = qrTables.find(x => x.id === id); if (!t) return;
+    const url = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '') + 'table.html?t=' + t.tablet_token;
+    try { await navigator.clipboard.writeText(url); toast('Ссылка стола ' + t.number + ' скопирована'); }
+    catch { prompt('Скопируйте ссылку:', url); }
   } else if (a === 'qrNew') {
     const t = qrTables.find(x => x.id === id); if (!t) return;
     if (!confirm(`Выпустить новый QR для стола ${t.number}? Старый QR перестанет работать, его нужно будет заменить на столе.`)) return;
@@ -1513,11 +1518,13 @@ async function qrDialog() {
   const base = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '') + 'table.html?t=';
   const cafeName = esc(cafes.find(c => c.id === cafeId)?.name ?? '');
   const svg = tok => { const q = qr(0, 'M'); q.addData(base + tok); q.make(); return q.createSvgTag({cellSize: 4, margin: 2, scalable: true}); };
-  panel('QR-коды столов', `<div class="no-print"><p class="muted" style="font-size:13px">Распечатайте и поставьте на столы. Ссылка ведёт на меню этого стола.</p>
+  panel('QR-коды столов', `<div class="no-print"><p class="muted" style="font-size:13px">На планшете у стола откройте ссылку стола один раз и добавьте на главный экран. QR нужен только чтобы открыть ссылку без ввода.</p>
     <div class="pact"><button class="btn ghost" data-c="qrBack">Назад</button><button class="btn" data-c="qrPrint">Печать / PDF</button></div></div>
     <div class="qrgrid">${qrTables.filter(t => t.tablet_token).map(t => `<div class="qrcard"><div class="qrn">Стол ${esc(t.number)}</div>
       <div class="qrsvg">${svg(t.tablet_token)}</div><div class="qrh">${cafeName}<br>Наведите камеру и закажите</div>
-      <button class="mini off no-print" data-c="qrNew" data-id="${t.id}">Новый код</button></div>`).join('') || '<p class="muted">Столов нет</p>'}</div>`);
+      <div class="no-print" style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">
+        <button class="mini go" data-c="qrCopy" data-id="${t.id}">Копировать ссылку</button>
+        <button class="mini off" data-c="qrNew" data-id="${t.id}">Новый код</button></div></div>`).join('') || '<p class="muted">Столов нет</p>'}</div>`);
 }
 
 // ---------- Редактор схемы зала ----------
