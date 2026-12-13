@@ -1576,7 +1576,11 @@ function dishForm(id) {
     <label class="fl">Порция (350 г, 300 мл)<input id="dfP" class="amt" ${dis} type="text" maxlength="30" value="${esc(it?.portion ?? '')}"></label>
     <label class="fl">Цена, ₸${shared ? ' (базовая для сети)' : ''}<input id="dfPr" class="amt" ${dis} type="number" inputmode="decimal" min="0" step="any" value="${it ? +it.price : ''}"></label>
     <label class="fl">Готовится на<select id="dfDest" class="amt" ${dis}><option value="kitchen" ${it?.destination !== 'bar' ? 'selected' : ''}>Кухне</option><option value="bar" ${it?.destination === 'bar' ? 'selected' : ''}>Баре</option></select></label>
-    <label class="fl">Ссылка на фото (необязательно)<input id="dfI" class="amt" ${dis} type="url" maxlength="500" value="${esc(it?.image_url ?? '')}" placeholder="https://..."></label>
+    <div class="fl">Фото (необязательно)
+      <input id="dfI" type="hidden" value="${esc(it?.image_url ?? '')}">
+      <div id="dfPrev" style="margin-top:6px">${it?.image_url ? `<img src="${esc(it.image_url)}" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:12px;display:block">` : '<span class="muted">Фото нет</span>'}</div>
+      ${canBase ? `<div style="display:flex;gap:8px;margin-top:8px"><label class="mini go" style="cursor:pointer">Загрузить фото<input id="dfFile" type="file" accept="image/*" hidden></label>
+        <button class="mini off" type="button" data-m="noimg">Убрать фото</button></div><div id="dfUp" class="muted" style="font-size:13px;margin-top:4px"></div>` : ''}</div>
     ${!it && owner ? `<label class="fl">Для кого<select id="dfScope" class="amt"><option value="shared">Общее для всей сети</option><option value="own">Только для этой кофейни</option></select></label>` : ''}
     ${it ? `<h3>В этой кофейне</h3>
       <label class="sl"><input type="checkbox" id="dfOn" ${x.is_enabled === false ? '' : 'checked'}><span class="nm">Подаётся</span></label>
@@ -1584,6 +1588,36 @@ function dishForm(id) {
       <label class="fl">Своя цена, ₸ (пусто = как в сети)<input id="dfCp" class="amt" type="number" inputmode="decimal" min="0" step="any" value="${x.custom_price != null ? +x.custom_price : ''}"></label>` : ''}
     <div class="pact"><button class="btn ghost" data-m="back">Назад</button><button class="btn" data-m="save" ${it ? `data-id="${it.id}"` : ''}>Сохранить</button></div>
     ${it && canBase ? `<button class="btn ghost" data-m="del" data-id="${it.id}" style="margin-top:12px">Убрать из меню</button>` : ''}`);
+  const fi = $('#dfFile'); if (fi) fi.onchange = () => uploadDishPhoto(fi);
+}
+function shrinkImage(file, max = 900) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? res(b) : rej(new Error('Не удалось обработать фото')), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Не удалось прочитать фото. Выберите JPG или PNG')); };
+    img.src = url;
+  });
+}
+async function uploadDishPhoto(input) {
+  const f = input.files?.[0]; if (!f) return;
+  const st = $('#dfUp'); st.textContent = 'Загружаем…';
+  try {
+    const blob = await shrinkImage(f);
+    const path = `${cafeId}/${crypto.randomUUID()}.jpg`;
+    const {error} = await sb.storage.from('menu-images').upload(path, blob, {contentType: 'image/jpeg', cacheControl: '31536000'});
+    if (error) throw new Error(/not found|bucket/i.test(error.message) ? 'Хранилище фото не настроено (нужен SQL из инструкции)' : error.message);
+    const {data: pub} = sb.storage.from('menu-images').getPublicUrl(path);
+    $('#dfI').value = pub.publicUrl;
+    $('#dfPrev').innerHTML = `<img src="${esc(pub.publicUrl)}" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:12px;display:block">`;
+    st.textContent = 'Фото загружено. Нажмите «Сохранить»';
+  } catch (e) { st.textContent = ''; toast(e.message); }
+  input.value = '';
 }
 async function dishSave(btn) {
   const id = btn.dataset.id, it = id ? mm.items.find(x => x.id === id) : null;
@@ -1624,7 +1658,7 @@ async function dishDel(btn) {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
-  ({new: () => dishForm(null), edit: () => dishForm(b.dataset.id), back: renderMenuMgr, save: () => dishSave(b), del: () => dishDel(b)})[b.dataset.m]?.();
+  ({noimg: () => { $('#dfI').value = ''; $('#dfPrev').innerHTML = '<span class="muted">Фото нет</span>'; }, new: () => dishForm(null), edit: () => dishForm(b.dataset.id), back: renderMenuMgr, save: () => dishSave(b), del: () => dishDel(b)})[b.dataset.m]?.();
 });
 
 // ---------- Брони ----------
