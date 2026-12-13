@@ -961,13 +961,17 @@ const waiters = () => data.staff.filter(p => p.role === 'waiter' && p.is_active)
 function renderShiftBar() {
   const box = $('#shiftbar');
   const can = me && ['admin', 'manager', 'owner'].includes(me.role) && view !== 'network';
-  box.classList.toggle('hidden', !can);
+  const wt = me && me.role === 'waiter' && view === 'hall';
+  box.classList.toggle('hidden', !can && !wt);
+  if (wt) { box.innerHTML = `<span class="sbl">${data.shift ? 'Смена с ' + hhmm(data.shift.opened_at) : 'Смена не открыта'}</span>
+    <button class="mini go" data-sh="earn">Мой заработок</button>`; return; }
   if (!can) { box.innerHTML = ''; return; }
   box.innerHTML = data.shift
     ? `<span class="sbl">Смена с ${hhmm(data.shift.opened_at)}</span>
        <button class="mini off" data-sh="layout">Схема</button>
        <button class="mini off" data-sh="staff">Состав</button>
        <button class="mini off" data-sh="reports">Отчёты</button>
+       <button class="mini off" data-sh="earn">Заработок</button>
        <button class="mini off" data-sh="menu">Меню</button>
        <button class="mini off" data-sh="res">Брони</button>
        <button class="mini off" data-sh="refund">Возврат</button>
@@ -983,7 +987,7 @@ function renderShiftBar() {
 }
 $('#shiftbar').addEventListener('click', e => {
   const b = e.target.closest('[data-sh]'); if (!b) return;
-  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog, layout: openEditor, settings: settingsDialog, res: resDialog, refund: refundDialog, menu: menuMgr})[b.dataset.sh]();
+  ({open: shiftOpenDialog, staff: shiftStaffDialog, close: shiftCloseDialog, reports: reportsDialog, layout: openEditor, settings: settingsDialog, res: resDialog, refund: refundDialog, menu: menuMgr, earn: earnDialog})[b.dataset.sh]();
 });
 
 function shiftOpenDialog() {
@@ -1606,6 +1610,31 @@ async function qrDialog() {
       <div class="no-print" style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">
         <button class="mini go" data-c="qrCopy" data-id="${t.id}">Копировать ссылку</button>
         <button class="mini off" data-c="qrNew" data-id="${t.id}">Новый код</button></div></div>`).join('') || '<p class="muted">Столов нет</p>'}</div>`);
+}
+
+// ---------- Заработок ----------
+async function earnDialog() {
+  const {data: rows, error} = await sb.from('staff_shift_stats')
+    .select('shift_id,profile_id,full_name,opened_at,closed_at,shift_status,tables_served,guests,revenue,base_pay,percent,earned')
+    .eq('cafe_id', cafeId).order('opened_at', {ascending: false}).limit(200);
+  if (error) return toast('Не удалось загрузить: ' + error.message);
+  const mine = me.role === 'waiter', list = (rows || []).filter(r => !mine || r.profile_id === me.id);
+  const tbl = n => n % 10 === 1 && n % 100 !== 11 ? 'стол' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'стола' : 'столов';
+  const num = x => Number(x) || 0;
+  const open = list.filter(r => r.shift_status === 'open');
+  const byShift = {};
+  list.forEach(r => (byShift[r.shift_id] ||= {at: r.opened_at, end: r.closed_at, open: r.shift_status === 'open', rows: []}).rows.push(r));
+  const shifts = Object.values(byShift).slice(0, 30);
+  const card = (r, who) => `<div class="sl" style="align-items:flex-start"><div class="nm">${who ? esc(r.full_name) : 'Итого за смену'}
+      <small class="muted" style="display:block">${r.tables_served} ${tbl(r.tables_served)} · ${r.guests} гост. · выручка ${money(r.revenue)}</small>
+      <small class="muted" style="display:block">оклад ${money(r.base_pay)} + ${+r.percent}%</small></div><b>${money(r.earned)}</b></div>`;
+  const total = list.filter(r => mine).reduce((a, r) => a + num(r.earned), 0);
+  panel(mine ? 'Мой заработок' : 'Заработок официантов', `
+    <p class="muted" style="font-size:13px">В выручку идут оплаченные столы без сервисного сбора, за вычетом возвратов. Открытые столы появятся после оплаты.</p>
+    ${mine && list.length ? `<div class="row"><span class="muted">За последние смены</span><b>${money(total)}</b></div>` : ''}
+    ${shifts.length ? shifts.map(sh => `<h3>${dt(sh.at)}${sh.open ? ' · идёт сейчас' : ''}</h3>${sh.rows.map(r => card(r, !mine)).join('')}
+      ${!mine && sh.rows.length > 1 ? `<div class="row"><span class="muted">Всего</span><b>${money(sh.rows.reduce((a, r) => a + num(r.earned), 0))}</b></div>` : ''}`).join('')
+      : '<p class="muted" style="margin-top:14px">Пока нет смен, в которых вы работали</p>'}`);
 }
 
 // ---------- Управление меню ----------
